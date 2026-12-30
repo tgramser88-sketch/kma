@@ -39,7 +39,7 @@
   function isLeer(t, id) { return leer().items.some(function (x) { return x.t === t && String(x.id) === String(id); }); }
   function toggleLeer(t, id) {
     var l = leer(), on = isLeer(t, id);
-    l.items = on ? l.items.filter(function (x) { return !(x.t === t && String(x.id) === String(id)); }) : l.items.concat([{ t: t, id: id, at: new Date().toISOString().slice(0, 10) }]);
+    l.items = on ? l.items.filter(function (x) { return !(x.t === t && String(x.id) === String(id)); }) : l.items.concat([{ t: t, id: id, at: kmaDag() }]);
     setX('leer', l);
     toast(on ? 'Niet meer gekoppeld aan je leervraag' : 'Gekoppeld aan je leervraag');
     return !on;

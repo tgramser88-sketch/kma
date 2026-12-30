@@ -81,7 +81,7 @@
 
   /* ---------------- Postvak ---------------- */
   function postvakData() {
-    var K = window.kmaKameraad, s = K && K._S ? K._S() : { inbox: [] }, inbox = (s.inbox || []).slice().sort(function (a, b) { return String(b.datum || b.at || '') < String(a.datum || a.at || '') ? -1 : 1; });
+    var K = window.kmaKameraad, inbox = (K && K.zichtbaar ? K.zichtbaar() : []).slice().sort(function (a, b) { return String(b.datum || b.at || '') < String(a.datum || a.at || '') ? -1 : 1; });
     var vragen = K && K.requests ? K.requests() : [];
     var fb = window.kmaFeedback && kmaFeedback.all ? kmaFeedback.all() : [];
     var nieuwFb = window.kmaFeedback && kmaFeedback.unread && kmaFeedback.unread() ? 1 : 0;
@@ -119,10 +119,10 @@
   function tegels() {
     var d = postvakData(), wk = window.kmaWeek ? kmaWeek.week() : '', w = window.kmaWeek ? (kmaWeek.alle()[wk] || {}) : {};
     var ci = getX('smart-checkins', []), ok = ci.filter(function (x) { return x.r === 2; }).length;
-    var vandaag = new Date(), ma = new Date(vandaag); ma.setDate(vandaag.getDate() - ((vandaag.getDay() + 6) % 7)); var vanaf = ma.toISOString().slice(0, 10);
+    var vandaag = new Date(), ma = new Date(vandaag); ma.setDate(vandaag.getDate() - ((vandaag.getDay() + 6) % 7)); var vanaf = kmaDag(ma);
     var dtfWeek = (Array.isArray(typeof dtfItems !== 'undefined' ? dtfItems : null) ? dtfItems : []).filter(function (x) { return x && String(x.datum || '') >= vanaf; }).length;
     var gesprek = '';
-    (d.fb || []).forEach(function (f) { (f.gesprekken || []).forEach(function (g) { if (g.vervolg && g.vervolg >= vandaag.toISOString().slice(0, 10) && (!gesprek || g.vervolg < gesprek)) gesprek = g.vervolg; }); });
+    (d.fb || []).forEach(function (f) { (f.gesprekken || []).forEach(function (g) { if (g.vervolg && g.vervolg >= kmaDag(vandaag) && (!gesprek || g.vervolg < gesprek)) gesprek = g.vervolg; }); });
     return { doel: w.doel || '', eva: !!w.eva, t: [
       { k: 'fb', ic: 'message', l: 'Nieuwe feedback', v: String(d.nieuw + (d.nieuwFb || 0)), s: d.vragen.length ? d.vragen.length + ' vraag om feedback' : 'van medecadetten en teamleider', rood: d.nieuw + (d.nieuwFb || 0) + d.vragen.length > 0, go: 'postvak',
         w: 'Kaarten van medecadetten die je nog niet opende, en feedback van je teamleider die je nog niet las.' },

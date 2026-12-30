@@ -418,9 +418,11 @@
     sheet.setAttribute('role', 'dialog');
     sheet.setAttribute('aria-modal', 'true');
     var html = '<div class="kma-sheet-grip"></div>';
-    if (opts.title) html += '<div class="kma-sheet-title">' + opts.title + '</div>';
+    if (opts.title) html += '<div class="kma-sheet-title"></div>';
     html += '<div class="kma-sheet-items"></div>';
     sheet.innerHTML = html;
+    // 4.41: als gewone tekst; de titel kan de naam van een cadet zijn (⋮ in een dossier)
+    if (opts.title) sheet.querySelector('.kma-sheet-title').textContent = opts.title;
     var list = sheet.querySelector('.kma-sheet-items');
     // 4.30: eigen inhoud (al ge-escaped door de aanroeper), bijv. de gereedschapskist
     if (opts.html) { var body = document.createElement('div'); body.className = 'kma-sheet-body'; body.innerHTML = opts.html; sheet.insertBefore(body, list); }
@@ -980,7 +982,6 @@ window.kmaAfter = function (name, fn) {
     var kop = '<p class="lead" style="background:#f3efde;border-radius:10px;padding:10px 12px">Je gebruikt de <b>Dashboard-weergave</b>. De weg naar een onderdeel loopt via de knoppen onderin; <i>Meer</i> is het menu. Uitleg: <a class="ref" href="#' + doel + '">' + doel + '</a>.</p>';
     return h.replace('</h1>', '</h1>' + kop);
   }
-  var ESC = function (t) { return String(t).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); };
   var EXTRA = 'html{background:#fff}body{margin:0;padding:16px 16px 48px;max-width:760px;margin:0 auto;font-family:"KMA Tekst",system-ui,sans-serif;color:#172019;font-size:15px;line-height:1.55;-webkit-text-size-adjust:100%}' +
     '.sec{page-break-before:auto!important;break-before:auto!important;margin:28px 0 0;padding:0;min-height:0!important;height:auto!important}' +
     '.sec h2{font-size:22px;line-height:1.25}.kicker{font-size:13px}.tut.row,.row2,.twocol{display:block!important}' +
@@ -1030,7 +1031,6 @@ window.kmaAfter = function (name, fn) {
       });
     }
   }
-  function stepFor(data, sid) { return data.steps ? data.steps[sid] : undefined; }
   function sidForStep(data, idx) { var k = Object.keys(data.steps || {}); for (var i = 0; i < k.length; i++) if (data.steps[k[i]] === idx) return k[i]; return null; }
   function open(sid) {
     if (document.getElementById('kma-ho')) return;

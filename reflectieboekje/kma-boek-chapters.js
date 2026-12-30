@@ -85,7 +85,10 @@
       // own settings and keys never leave the phone
       ['groupcode', 'deel', 'koppel', 'fb-seen', 'receipt', 'portfolio'].forEach(function (k) { delete out[k]; });
       var cvI = byWidget('cv'); if (cvI < 0 || !isShared(steps[cvI].title)) delete out.cv;
-      var grI = byWidget('groei'); if (grI >= 0 && !isShared(steps[grI].title)) { delete out['self-history']; delete out['v4-history']; }
+      // 4.41: deze gegevens leest het CadetVolgSysteem nergens; ze gingen ongezien mee, ook als het hoofdstuk erbij privé stond
+      ['self-history', 'v4-history', 'weekcyclus', 'afscheidsspeech', 'oefeningen', 'plan-momenten', 'fb-plan-taken', 'first-use', 'last-backup', 'mijlpalen', 'herinneringen-af', 'herinneringen-plan',
+        'gereedschap', 'afspraken-melding', 'verbeter-akkoord-gezien', 'share'].forEach(function (k) { delete out[k]; });
+      var tpI = byWidget('toetsplan'); if (tpI < 0 || !isShared(steps[tpI].title)) delete out.toetsen;   // 4.41: eigen toetsstand alleen als Toetsing gedeeld is
       if (!isShared(FIT_TITLE)) { delete out.pss; delete out.who5; }
       delete out['pss-groep']; // de groepsberekening is van het groepje zelf
       // 4.30: geslacht is alleen voor het onderzoek en gaat nooit naar het CadetVolgSysteem; instroom en startdatum wel
@@ -95,7 +98,7 @@
       delete out.pss; delete out.who5;
       // 4.30: onderzoeksinstellingen blijven op de telefoon (de code reist apart mee); de 144 extra stellingen alleen als de test gedeeld is
       delete out.onderzoek;
-      var hxI = byWidget('hexaco'); if (hxI < 0 || !isShared(steps[hxI].title)) delete out.hex240;
+      var hxI = byWidget('hexaco'); if (hxI < 0 || !isShared(steps[hxI].title)) { delete out.hex240; delete out['hex-tijd']; }
       // 4.30 (punt 78): metingen alleen als de test gedeeld is, en dan alleen de scores (niet de losse antwoorden)
       if (hxI < 0 || !isShared(steps[hxI].title)) delete out['hex-metingen'];
       else if (Array.isArray(out['hex-metingen'])) out['hex-metingen'] = out['hex-metingen'].map(function (m) { return m && { datum: m.datum, set: m.set, d: m.d }; }).filter(Boolean);
@@ -122,7 +125,7 @@
      essentials (no photo, no reflection texts). The full file goes via Bluetooth / Quick Share. */
   window.kmaQrPayload = function (payload) {
     var o = window.kmaPrepareShare ? kmaPrepareShare(payload) : JSON.parse(JSON.stringify(payload));
-    delete o.extras; delete o.sharedChapters; delete o.profilePhoto;
+    delete o.extras; delete o.sharedChapters; delete o.sharedTitles; delete o.profilePhoto;   // 4.41: sharedTitles kostte ruim 600 tekens; de code is nu beter te scannen
     delete o.dtf; delete o.fitness; delete o.timeline; delete o.casesKorthagen; delete o.hexacoObservers; delete o.hexacoSelf;
     var bytes = function (x) { return unescape(encodeURIComponent(JSON.stringify(x))).length; };
     var LIMIT = 1400;
@@ -153,6 +156,13 @@
       if (s.widget === 'kma-self-form-widget') { p.officialKMAForm = null; p.kmaOfficialSelfForm = null; }
     });
     if (!isShared(FIT_TITLE)) p.fitness = [];
+    // 4.41: bij een DTF-feit kunnen een plek in de Roos van Leary en een sterkte of valkuil uit de test staan; die volgen hun eigen hoofdstuk
+    var titelVan = function (w) { var i = byWidget(w); return i >= 0 ? steps[i].title : ''; };
+    if (Array.isArray(p.dtf)) p.dtf.forEach(function (d) {
+      if (!d || typeof d !== 'object') return;
+      if (!isShared(titelVan('leary'))) { delete d.leary; delete d.learyAnder; }
+      if (!isShared(titelVan('hexaco'))) delete d.swot;
+    });
     p.extras = collectExtras(true);
     // 4.26.0 (B2): de onderzoekscode reist mee, zodat de teamleider zijn deel aan hetzelfde record kan koppelen
     if (window.kmaOnderzoek && kmaOnderzoek.code()) p.onderzoekscode = kmaOnderzoek.code();
@@ -177,6 +187,7 @@
     }).join('');
     ov.innerHTML = '<div class="kma-sheet" role="dialog" aria-modal="true" style="transform:none"><div class="kma-sheet-grip"></div><div class="kma-sheet-title">Wat deel je met je teamleider?</div>' +
       '<p class="muted" style="padding:0 14px">Je profiel wordt altijd gedeeld. Zet uit wat privé moet blijven; dit wordt onthouden.</p>' +
+      (window.KMAX && !KMAX.myCode() ? '<p class="muted" style="padding:0 14px"><b>Let op:</b> je hebt nog geen groepscode. Een bestand is dan niet versleuteld: stuur het alleen rechtstreeks naar je teamleider.</p>' : '') +
       '<div class="kma-share-list">' + rows + '</div>' +
       '<div class="kma-row-btns" style="padding:12px 14px"><button type="button" class="kma-icon-btn" data-x="cancel">Annuleren</button><button type="button" class="kma-icon-btn is-primary" data-x="go">' + icon('share') + 'Delen</button></div></div>';
     document.body.appendChild(ov);
@@ -1070,7 +1081,7 @@
   document.addEventListener('input', function (e) {
     var t = e.target;
     if (t.dataset && t.dataset.pq != null) {
-      var st = probState(), qi = Number(t.dataset.pq), step = steps[currentStepIndex];
+      var st = probState(), qi = Number(t.dataset.pq);
       if (st.active === 0) saveAnswerByIdx(currentStepIndex, qi, t.value);
       else { var cs = st.cases[st.active]; cs.a = cs.a || {}; cs.a[qi] = t.value; setX('probleem', st); }
       var card = t.closest('.question-card'); if (card) card.classList.toggle('is-answered', !!t.value.trim());
@@ -1413,7 +1424,7 @@
     var D = window.KMADatapunten; if (!D) return '';
     var p = [];
     (dtfItems || []).forEach(function (x) { var d = D.vanDtf(x, x && x.bron === 'medecadet' ? 'medecadet' : 'zelf'); if (d) p.push(d); });
-    try { (window.kmaKameraad ? kmaKameraad._S().inbox || [] : []).forEach(function (k) { if (!k.inDtf && k.v4) p.push(D.vanDtf({ datum: k.datum, feit: k.feit, v4: [k.v4] }, 'medecadet')); }); } catch (e) {}
+    try { (window.kmaKameraad ? kmaKameraad.zichtbaar() : []).forEach(function (k) { if (!k.inDtf && k.v4) p.push(D.vanDtf({ datum: k.datum, feit: k.feit, v4: [k.v4] }, 'medecadet')); }); } catch (e) {}
     var seen = {};
     try { (window.kmaFeedback ? kmaFeedback.all() : []).forEach(function (r) { (r.dtfNotes || []).forEach(function (n) { if (seen[n.id]) return; seen[n.id] = 1; var d = D.vanDtf(n, /instructeur/i.test(n.role || '') ? 'instructeur' : 'teamleider'); if (d) p.push(d); }); }); } catch (e) {}
     return cardHtml('Wat weet je teamleider van je?', '<p class="muted small">Elk DTF-feit, elke feedback van een medecadet en elke waarneming die je teamleider met je deelde, is een datapunt. Je beoordeling steunt op deze punten, niet op één moment. ' + (window.kmaOER ? kmaOER.label('3.7.5') + kmaOER.label('3.7.4') : '') + '</p>' + D.html(D.perV(p), { zelf: true }), 'chart');
@@ -1775,7 +1786,7 @@
     var eigen = dtfItems.filter(function (d) { return d && d.bron !== 'medecadet' && inJ(d.datum); });
     var nab = eigen.filter(function (d) { return d.aar || d.aspect === 'Nabespreking na een oefening'; }).length;
     var mede = [], staf = [];
-    try { mede = (window.kmaKameraad ? kmaKameraad._S().inbox || [] : []).filter(function (c) { return c && inJ(c.datum || c.at); }); } catch (e) {}
+    try { mede = (window.kmaKameraad ? kmaKameraad.zichtbaar() : []).filter(function (c) { return c && inJ(c.datum || c.at); }); } catch (e) {}
     try { (window.kmaFeedback ? kmaFeedback.all() : []).forEach(function (r) { (r.dtfNotes || []).forEach(function (n) { if (n && inJ(n.datum) && !staf.some(function (x) { return String(x.id) === String(n.id); })) staf.push(n); }); }); } catch (e) {}
     var perV = VS.map(function (v) {
       var heeft = function (x) { var p = D ? D.vanDtf(x) : null; return p && p.v.indexOf(v) >= 0; };
@@ -1825,7 +1836,7 @@
       var zelf = [], anderen = [];
       if (L) {
         dtfItems.forEach(function (d) { if (!d || !inJ(d.datum)) return; var a = L.clean(d.leary); if (a) (d.bron === 'medecadet' ? anderen : zelf).push(a); var b = L.clean(d.learyAnder); if (b) anderen.push(b); });
-        try { (window.kmaKameraad ? kmaKameraad._S().inbox || [] : []).forEach(function (c) { var a = c && inJ(c.datum || c.at) && L.clean(c.leary); if (a) anderen.push(a); }); } catch (e) {}
+        try { (window.kmaKameraad ? kmaKameraad.zichtbaar() : []).forEach(function (c) { var a = c && inJ(c.datum || c.at) && L.clean(c.leary); if (a) anderen.push(a); }); } catch (e) {}
         try { (window.kmaFeedback ? kmaFeedback.all() : []).forEach(function (r) { (r.dtfNotes || []).forEach(function (n) { var a = n && inJ(n.datum) && L.clean(n.leary); if (a) anderen.push(a); }); }); } catch (e) {}
       }
       return { y: y, D: D, zb: gem(zelf, 'b'), zs: gem(zelf, 's'), ab: gem(anderen, 'b'), as: gem(anderen, 's'), nz: zelf.length, na: anderen.length };
@@ -1852,7 +1863,7 @@
 
   /* ---------------- 4.23.0 (P10): wat doe je met feedback? ---------------- */
   function feedbackKwaliteit() {
-    var inbox = []; try { inbox = window.kmaKameraad ? kmaKameraad._S().inbox || [] : []; } catch (e) {}
+    var inbox = []; try { inbox = window.kmaKameraad ? kmaKameraad.zichtbaar() : []; } catch (e) {}
     var n = inbox.length, tip = inbox.filter(function (c) { return String(c.tip || '').trim(); }).length, actie = inbox.filter(function (c) { return String(c.actie || '').trim(); }).length;
     var plannen = (window.kmaPlannen ? kmaPlannen.list() : []).filter(function (p) { return /feedback|roos|nabespreking/.test(p.from || ''); }).length;
     var rep = {}; try { rep = JSON.parse(kmaStore.getItem('kma-x-fb-reply') || '{}') || {}; } catch (e) {}
@@ -1884,7 +1895,7 @@
       if (hoog.length) out.push(['Hoogtepunten uit je levenslijn', hoog.map(function (t) { return (t.year ? t.year + ': ' : '') + (t.title || t.text); })]);
     } catch (e) {}
     try {
-      var vh = (window.kmaKameraad ? kmaKameraad._S().inbox || [] : []).filter(function (c) { return c && c.soort !== 'verbeteren' && c.feit; }).slice(-4);
+      var vh = (window.kmaKameraad ? kmaKameraad.zichtbaar() : []).filter(function (c) { return c && c.soort !== 'verbeteren' && c.feit; }).slice(-4);
       if (vh.length) out.push(['Wat medecadetten zagen (vasthouden)', vh.map(function (c) { return String(c.feit).replace(/\s+/g, ' ').slice(0, 140); })]);
     } catch (e) {}
     try {
@@ -1947,7 +1958,7 @@
     var inP = function (d) { return !window.KMALijst || KMALijst.inPeriod(d, learyPer, since); };
     var zelf = (dtfItems || []).filter(function (d) { return d && d.bron !== 'medecadet' && L.clean(d.leary) && inP(d.datum); });
     var mede = [];
-    try { mede = (window.kmaKameraad ? kmaKameraad._S().inbox || [] : []).filter(function (c) { return L.clean(c.leary) && inP(c.datum); }); } catch (e) {}
+    try { mede = (window.kmaKameraad ? kmaKameraad.zichtbaar() : []).filter(function (c) { return L.clean(c.leary) && inP(c.datum); }); } catch (e) {}
     var staf = [];
     try { (window.kmaFeedback ? kmaFeedback.all() : []).forEach(function (r) { (r.dtfNotes || []).forEach(function (n) { if (L.clean(n.leary) && inP(n.datum) && !staf.some(function (x) { return String(x.id) === String(n.id); })) staf.push(n); }); }); } catch (e) {}
     return { zelf: zelf, mede: mede, staf: staf, since: since };

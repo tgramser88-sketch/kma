@@ -93,7 +93,7 @@
   function inPeriod(iso, p, sindsIso) {
     if (!p || p === 'alles') return true;
     var d = String(iso || '').slice(0, 10); if (!d) return false;
-    if (p === '30d') { var t = new Date(); t.setDate(t.getDate() - 30); return d >= t.toISOString().slice(0, 10); }
+    if (p === '30d') { var t = new Date(); t.setDate(t.getDate() - 30); return d >= kmaDag(t); }
     if (p === 'gesprek') return !sindsIso || d >= String(sindsIso).slice(0, 10);
     return true;
   }

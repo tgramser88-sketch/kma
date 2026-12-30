@@ -59,7 +59,7 @@
       (readOnly ? '' : '<div class="ke-sum">' + (prev ? 'Lees de nieuwe versie en ga akkoord om verder te gaan.' : 'Voordat je de app gebruikt, vragen we je akkoord met de gebruiksvoorwaarden. In het kort:') +
         '<ul><li>De app en de handleiding zijn eigendom van T.T.W. Gramser. Je mag de app gebruiken voor je opleiding aan de KMA.</li>' +
         '<li>Je mag de app niet kopiëren, nabouwen of als voorbeeld gebruiken voor andere software.</li>' +
-        '<li>Wat jij invult, blijft van jou (en van Defensie) en staat alleen versleuteld op je eigen toestel.</li>' +
+        '<li>Wat jij invult, blijft van jou (en van Defensie) en staat alleen op je eigen toestel. In de app is het versleuteld opgeslagen; op de website staat het in je browser.</li>' +
         '<li>Uitkomsten en adviezen in de app, zoals de stresscheck, zijn geen diagnose of medisch oordeel.</li></ul></div>') +
       '<div class="ke-text" tabindex="0">' + BODY + '</div>' +
       '<div class="ke-foot">' +

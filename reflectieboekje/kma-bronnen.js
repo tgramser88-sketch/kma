@@ -150,10 +150,10 @@
     {
       "id": "meting", "apps": ["boek","cvs"], "titel": "Herhaalde meting en echte verandering", "waar": "Boekje: Persoonlijkheidstest (IPIP) → metingen, Vandaag (meetmoment). CVS: groei in het profiel van de cadet.",
       "hoofdstukken": ["Persoonlijkheidstest (IPIP)"],
-      "wat": "Je maakt de test aan het begin, midden en eind van je opleiding, gerekend vanaf je eigen start (burger week 1, doorstromer week 8). De groeilijn toont alleen een echte verandering als het verschil groter is dan de meetfout.",
+      "wat": "Je maakt de test aan het begin, midden en eind van je opleiding, gerekend vanaf je eigen start (burger week 1, doorstromer week 8). De groeilijn toont alleen een echte verandering als het verschil groter is dan de meetfout (95% zeker). Een test telt voor het meetmoment waar de datum bij hoort.",
       "waarom": "Elke test heeft meetfout: twee keer meten geeft nooit precies dezelfde score. De reliable change index berekent of een verschil groter is dan je door toeval zou verwachten. Zo zie je geen groei of achteruitgang die er niet is. Een lange test heeft een kleinere meetfout en laat dus eerder een echte verandering zien.",
       "effect": "Persoonlijkheid verandert in de jongvolwassenheid gemiddeld wel, vooral in Consciëntieusheid en emotionele stabiliteit (meta-analyse van 92 studies).",
-      "grenzen": "De meetfout is berekend met een geschatte betrouwbaarheid (ongeveer .80 kort, .90 lang), niet met KMA-gegevens. Een opleiding van een paar jaar is kort voor persoonlijkheid; geen verandering is dus een gewone uitkomst.",
+      "grenzen": "Je krijgt zes uitslagen tegelijk: ook als er niets verandert, is er ruim een kwart kans dat één ervan toevallig als echt verschijnt. Kijk dus of het klopt met wat je zelf en anderen merken. De meetfout is berekend met een geschatte betrouwbaarheid (ongeveer .80 kort, .90 lang), niet met KMA-gegevens. Een opleiding van een paar jaar is kort voor persoonlijkheid; geen verandering is dus een gewone uitkomst.",
       "bronnen": ["jacobson1991", "roberts2006", "jackson2012"]
     },
     {
@@ -267,8 +267,8 @@
     {
       "id": "deelmap", "apps": ["cvs"], "titel": "Samenwerken in het team (deelmap)", "waar": "CVS: Peloton en team, Deelmap, Deelmap controleren, 'Nieuw van je instructeurs' (op de kaart Vandaag).",
       "hoofdstukken": [],
-      "wat": "Instructeurs koppelen in één stap met een uitnodiging van de teamleider. Hun DTF-notities gaan meteen versleuteld naar de teamleider, die ziet wat er nieuw is en van wie. Elk toestel schrijft eigen, nieuwe bestanden, zodat niets wordt overschreven; staat een map dubbel (dat kan in Google Drive), dan voegt de app die samen zonder iets weg te gooien.",
-      "waarom": "Een beoordeling is betrouwbaarder als ze rust op veel waarnemingen van meerdere beoordelaars, verspreid over de tijd. Hoe minder stappen het delen kost, hoe meer waarnemingen er bij de teamleider aankomen.",
+      "wat": "Instructeurs koppelen in één stap met een uitnodiging van de teamleider. Hun DTF-notities gaan meteen versleuteld naar de teamleider, die ziet wat er nieuw is en van wie. Elk toestel schrijft eigen, nieuwe bestanden, zodat niets wordt overschreven; staat een map dubbel (dat kan in Google Drive), dan voegt de app die samen zonder iets weg te gooien. Een cadet wordt herkend aan het Peoplesoft-nummer, niet aan de naam. Verandert de teamsleutel, dan deelt het boekje pas weer als de cadet het controlegetal heeft vergeleken.",
+      "waarom": "Een beoordeling is betrouwbaarder als ze rust op veel waarnemingen van meerdere beoordelaars, verspreid over de tijd. Hoe minder stappen het delen kost, hoe meer waarnemingen er bij de teamleider aankomen. Dat werkt alleen als elke waarneming bij de juiste cadet hoort en als cadetten erop kunnen vertrouwen dat alleen hun eigen team meeleest.",
       "effect": "",
       "grenzen": "Alleen DTF-notities en (van senior-instructeurs) feedback worden gedeeld; stress en welzijn nooit. Een notitie is één waarneming van één persoon.",
       "bronnen": ["vleuten2012", "schuwirth2011"]

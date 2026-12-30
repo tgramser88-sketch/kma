@@ -5,7 +5,7 @@
  *  2. Toestemming: uitleg wat wel en niet meegaat, vrijwillig, altijd te stoppen. Daarna een willekeurige onderzoekscode.
  *  3. "Gegevens versturen" bouwt een record zonder namen, Peoplesoft-nummers of vrije tekst (KMAOnderzoek.check), versleutelt
  *     het met de sleutel van de onderzoeker en zet het in de deelmap (onderzoek/inbox/) of bewaart het als bestand.
- * Stoppen: sleutel en code verwijderen. De code reist mee met kaarten aan medecadetten (veld oc), voor de paaranalyse (H8).
+ * Stoppen: sleutel en code verwijderen; de code blijft alleen nog zichtbaar, zodat de cadet kan vragen om verwijdering (4.41). De code reist mee met kaarten aan medecadetten (veld oc), voor de paaranalyse (H8).
  * Copyright (c) 2026 T.T.W. Gramser. Alle rechten voorbehouden.
  */
 /* global dtfItems, hexacoSelfAnswers, hexacoQuestionsSelf */
@@ -20,7 +20,6 @@
   function setS(o) { kmaStore.setItem(K, JSON.stringify(o)); }
   function actief() { var s = S(); return !!(s.key && s.code && s.akkoord); }
   function today() { var d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
-  function getX(k, d) { try { var v = kmaStore.getItem('kma-x-' + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } }
   function gemiddeld(a) { return a.length ? Math.round(a.reduce(function (x, y) { return x + y; }, 0) / a.length * 100) / 100 : null; }
 
   /* ---------------- Het record ---------------- */
@@ -29,7 +28,7 @@
     var s = S(), mm = O.meetmoment(today()), L = window.KMALeary, D = window.KMADatapunten;
     var qs = typeof hexacoQuestionsSelf !== 'undefined' ? hexacoQuestionsSelf : [], ans = typeof hexacoSelfAnswers !== 'undefined' ? hexacoSelfAnswers : {};
     var rec = { type: 'kma-onderzoek', v: 1, bron: 'boekje', code: s.code, jaar: mm.jaar, moment: mm.moment, maand: O.maand(today()), app: String(window.KMA_APPVERSIE || '0.0.0') };
-    if (s.groep) rec.groep = s.groep;
+    // 4.41: de groep komt alleen uit het CVS (het boekje kent het peloton niet zeker en stuurde dit veld nooit)
     // 4.30 (punten 23, 66, 67): instroom en (vrijwillig) geslacht; geen datum, alleen de soort
     if (window.kmaInstroom) { var ins = kmaInstroom.lees(); rec.instroom = ins.soort; if (ins.geslacht) rec.geslacht = ins.geslacht; }
     // Persoonlijkheid (IPIP-HEXACO-96): antwoorden per stelling (voor alfa en omega), domeinen 0-100 en facetten 1-5
@@ -133,6 +132,8 @@
       var naam = s.code + '-' + rec.jaar + '-' + rec.moment + '-' + Date.now() + '.json', fs = window.kmaDeelFS, waar = '';
       if (fs && fs.ok() && fs.write('onderzoek/inbox/' + naam, txt)) waar = 'deelmap';
       else if (typeof window.downloadTextFile === 'function') { window.downloadTextFile(txt, 'KMA-onderzoek-' + naam); waar = 'bestand'; }
+      else if (window.kmaShareFile) { kmaShareFile('KMA-onderzoek-' + naam, txt); waar = 'bestand'; }
+      if (!waar) { toast('Niet verstuurd: er is geen deelmap en een bestand bewaren lukt hier niet', 'error'); throw new Error('Niet bewaard'); }   // 4.41: niet als verstuurd noteren
       s = S(); (s.verzonden = s.verzonden || []).push({ at: new Date().toISOString(), jaar: rec.jaar, moment: rec.moment, waar: waar, test: rec.items ? itemsHash(rec.items) : '' }); s.verzonden = s.verzonden.slice(-20); setS(s);
       toast(waar === 'deelmap' ? 'Versleuteld in de deelmap gezet' : 'Versleuteld bestand gemaakt: geef het aan de onderzoeker');
       return { rec: rec, txt: txt, waar: waar };
@@ -144,7 +145,8 @@
   function close() { if (ov) { ov.remove(); ov = null; } }
   function scherm() {
     var s = S();
-    if (!s.key) return '<p>Doe je mee aan onderzoek van de KMA naar persoonlijkheid, gedrag en de 4V\'s? Dat kan alleen als de onderzoeker je een <b>onderzoekssleutel</b> geeft. Zonder sleutel verzamelt het boekje niets.</p>' +
+    if (!s.key) return (s.gestopt && s.gestopt.code ? '<div class="kma-ok-box kma-ok-gestopt"><p><b>Je bent gestopt op ' + esc(s.gestopt.at) + '</b></p><p class="small">Je onderzoekscode was <b class="kma-ok-code">' + esc(s.gestopt.code) + '</b>. Geef die aan de onderzoeker als je wilt dat je eerdere gegevens worden verwijderd.</p>' +
+      '<p class="small"><b>Deel je boekje nog één keer met je teamleider.</b> Dan verdwijnt je code ook uit het CadetVolgSysteem en stuurt je teamleider niets meer over je.</p><div class="kma-row-btns"><button type="button" class="kma-chip-btn" data-ok="vergeet">Begrepen, code wissen</button></div></div>' : '') + '<p>Doe je mee aan onderzoek van de KMA naar persoonlijkheid, gedrag en de 4V\'s? Dat kan alleen als de onderzoeker je een <b>onderzoekssleutel</b> geeft. Zonder sleutel verzamelt het boekje niets.</p>' +
       '<label class="kma-field"><span>Onderzoekssleutel (begint met KMAO1.)</span><textarea id="ok-key" rows="4" spellcheck="false" autocomplete="off" placeholder="KMAO1.…"></textarea></label>' +
       '<div class="kma-row-btns">' + (window.KMAKoppel ? '<button type="button" class="kma-icon-btn" data-ok="scan">' + icon('qr') + 'QR scannen</button>' : '') + '<label class="kma-icon-btn">' + icon('folder') + 'Uit bestand<input type="file" id="ok-file" accept=".txt,.json,text/plain" hidden></label><button type="button" class="kma-icon-btn is-primary" data-ok="key">Sleutel controleren</button></div><p class="kma-code-err" role="alert"></p>';
     if (!s.akkoord) return '<p class="small">Vingerafdruk van de sleutel: <b class="kma-ok-fp">' + esc(s.fp) + '</b>. Vergelijk die met wat de onderzoeker je laat zien. Klopt hij niet, stop dan.</p>' +
@@ -206,11 +208,18 @@
       if (a === 'akkoord') {
         if (!ov.querySelector('#ok-ja').checked) { ov.querySelector('.kma-code-err').textContent = 'Vink eerst aan dat je vrijwillig meedoet.'; return; }
         s.akkoord = new Date().toISOString(); s.code = s.code || O.newCode();
-        var grp = ''; try { grp = (window.kmaPeloton && kmaPeloton()) || ''; } catch (x) {}
-        O.pseudo('groep', grp).then(function (g) { var s2 = S(); if (g) s2.groep = g; setS(s2); teken(); });
         setS(s); toast('Je doet mee. Dank je wel.'); teken(); return;
       }
-      if (a === 'stop') { kmaStore.removeItem(K); toast('Je doet niet (meer) mee. Er wordt niets meer verstuurd.'); teken(); return; }
+      if (a === 'stop') {
+        if (!s.code) { kmaStore.removeItem(K); toast('Je doet niet mee. Er wordt niets verstuurd.'); teken(); return; }
+        // 4.41: de code is nodig om eerder verstuurde gegevens te laten verwijderen, en je teamleider weet pas dat je stopt na delen
+        kmaConfirm('Stoppen met het onderzoek?\n\nEr wordt dan niets meer verstuurd. Je onderzoekscode is ' + s.code + '. Wil je dat de onderzoeker verwijdert wat je al verstuurde, geef dan deze code door.', { ok: 'Stoppen', cancel: 'Blijven meedoen', danger: true }).then(function (ok) {
+          if (!ok) return;
+          setS({ gestopt: { code: s.code, at: today() } }); toast('Je doet niet meer mee. Er wordt niets meer verstuurd.'); teken();
+        });
+        return;
+      }
+      if (a === 'vergeet') { kmaStore.removeItem(K); teken(); return; }
       if (a === 'send') { b.disabled = true; verstuur().then(teken, function () { b.disabled = false; }); }
     });
   }

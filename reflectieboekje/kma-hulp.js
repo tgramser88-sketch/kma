@@ -11,7 +11,6 @@
   'use strict';
   var K = 'kma-x-fouten', MAX = 50, LIMIET = 5 * 1024 * 1024;   // localStorage: in de praktijk ongeveer 5 MB per app
   function st() { return window.kmaStore || window.localStorage; }
-  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
   function lijst() { try { var l = JSON.parse(st().getItem(K) || '[]'); return Array.isArray(l) ? l : []; } catch (e) { return []; } }
   /** Melding zonder inhoud van de gebruiker: tekst tussen aanhalingstekens en lange cijferreeksen gaan eruit. */
   function schoon(m) { return String(m || '').replace(/(["'`]).*?\1/g, '"…"').replace(/\d{5,}/g, '#').replace(/\s+/g, ' ').slice(0, 160); }
@@ -39,7 +38,7 @@
   function stuur() {
     // Liefst via Probleem melden: daar staan de laatste fouten al in, en de gebruiker kan stappen toevoegen
     if (window.kmaMelden && kmaMelden.open) { if (window.kmaCloseSheet) kmaCloseSheet(); kmaMelden.open(); return; }
-    var tekst = rapport(), naam = 'kma-foutrapport-' + new Date().toISOString().slice(0, 10) + '.json';
+    var tekst = rapport(), naam = 'kma-foutrapport-' + kmaDag() + '.json';
     if (window.Android && window.Android.saveJsonFile) { window.Android.saveJsonFile(naam, tekst); return; }
     try { var a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([tekst], { type: 'application/json' })); a.download = naam; document.body.appendChild(a); a.click(); a.remove(); } catch (e) { /* geen download */ }
   }
@@ -56,7 +55,7 @@
   // Bij het openen: één keer per dag een melding als de opslag bijna vol is
   setTimeout(function () {
     try {
-      var p = procent(), d = new Date().toISOString().slice(0, 10);
+      var p = procent(), d = kmaDag();
       if (p >= 80 && st().getItem('kma-x-opslag-melding') !== d && window.kmaToast) { st().setItem('kma-x-opslag-melding', d); kmaToast('Je opslag is ' + p + '% vol. Maak een back-up (menu → Hulp en opslag).', 'error'); }
     } catch (e) { /* geen melding */ }
   }, 2500);

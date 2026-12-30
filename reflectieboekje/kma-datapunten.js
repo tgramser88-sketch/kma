@@ -61,7 +61,7 @@
   }
   /** Platte tekst met alle datapunten per V: de onderbouwing (audit trail) voor de tweede beoordelaar. */
   function tekst(rows, naam) {
-    var out = ['ONDERBOUWING BEOORDELING' + (naam ? ': ' + naam : ''), 'Gemaakt: ' + new Date().toISOString().slice(0, 10), ''];
+    var out = ['ONDERBOUWING BEOORDELING' + (naam ? ': ' + naam : ''), 'Gemaakt: ' + kmaDag(), ''];
     rows.forEach(function (r) {
       out.push(r.v.toUpperCase() + ' (' + r.n + ' datapunten, ' + r.nBron + (r.nBron === 1 ? ' bron' : ' bronnen') + (r.ok ? '' : '; let op: ' + r.warn.join(', ')) + ')');
       r.punten.slice().sort(function (a, b) { return a.datum.localeCompare(b.datum); }).forEach(function (x) {

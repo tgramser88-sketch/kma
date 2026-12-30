@@ -307,7 +307,7 @@
       toast('Opgeslagen. Leg wat er gebeurde ook vast als DTF-feit.');
       if (isSmart()) rerender();
     };
-    kmaSheet({ title: 'Hoe ging ' + esc(o.naam) + '?', items: [{ section: o.voornemen ? 'Je voornemen: ' + o.voornemen : 'Je oefening van ' + (o.datum || '') },
+    kmaSheet({ title: 'Hoe ging ' + o.naam + '?', items: [{ section: o.voornemen ? 'Je voornemen: ' + o.voornemen : 'Je oefening van ' + (o.datum || '') },
       { icon: 'check', label: 'Gelukt', hint: 'Ik deed wat ik me had voorgenomen', onClick: function () { kies(2); } },
       { icon: 'activity', label: 'Deels', hint: 'Een deel lukte', onClick: function () { kies(1); } },
       { icon: 'x', label: 'Niet', hint: 'Het lukte deze keer niet', onClick: function () { kies(0); } }] });

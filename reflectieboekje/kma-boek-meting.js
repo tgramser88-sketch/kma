@@ -40,11 +40,13 @@
     var e = sem(k, set), lo = percentiel(k, Math.max(0, v - e)), hi = percentiel(k, Math.min(100, v + e));
     return band(lo) !== band(hi) ? { lo: lo, hi: hi, van: band(lo), tot: band(hi) } : null;
   }
-  /** Reliable change tussen twee metingen: z > 1,645 (90%) = echte verandering. */
+  /** Reliable change tussen twee metingen: |z| > 1,96 (95%) = echte verandering (Jacobson en Truax, 1991).
+   * 4.41: was 1,645 (90%). Met zes eigenschappen gaf dat bij bijna de helft van de cadetten ten minste één 'echte' verandering die toeval
+   * was; nu ruim een kwart. Dezelfde grens als in de Onderzoeksapp en het CVS. */
   function verandering(k, a, b) {
     if (!a || !b || a.d[k] == null || b.d[k] == null) return null;
     var diff = b.d[k] - a.d[k], se = Math.sqrt(Math.pow(sem(k, a.set), 2) + Math.pow(sem(k, b.set), 2)), z = diff / se;
-    return { diff: Math.round(diff), z: z, echt: Math.abs(z) > 1.645, richting: diff > 0 ? 'hoger' : 'lager' };
+    return { diff: Math.round(diff), z: z, echt: Math.abs(z) > 1.96, richting: diff > 0 ? 'hoger' : 'lager' };
   }
   /* ---------- Metingen ---------- */
   function lijst() { if (kmaStore.getItem(K) == null) migreer(); var l = getJ(K, []); return Array.isArray(l) ? l.filter(function (m) { return m && m.d && typeof m.d === 'object'; }) : []; }
@@ -64,7 +66,7 @@
     }
     return { set: 'kort', d: s };
   }
-  function datumVan() { var tj = getJ('kma-x-hex-tijd', null); if (tj && tj.last) { var d = new Date(tj.last); if (!isNaN(+d)) return d.toISOString().slice(0, 10); } return today(); }
+  function datumVan() { var tj = getJ('kma-x-hex-tijd', null); if (tj && tj.last) { var d = new Date(tj.last); if (!isNaN(+d)) return window.kmaDag(d); } return today(); }
   /** Werkt de huidige (laatste) meting bij met de antwoorden van nu; maakt de eerste aan als die er nog niet is. */
   function vastleggen() {
     var h = huidigeScores(); if (!h) return null;
@@ -101,12 +103,20 @@
   /* ---------- Meetmomenten vanaf de eigen start ---------- */
   /** @type {Array<[string, number, number]>} */
   var MOMENTEN = [['Begin', 1, 3], ['Midden', 0, 21], ['Eind', 0, 33]];
+  /** 4.41: bij welk meetmoment hoort een meting? Op datum, niet op volgorde: een extra test in week 4 is nog de beginmeting en zet
+   * 'Midden' niet op gedaan. Vanaf vier weken voor een meetmoment telt een meting voor dat moment. Zonder startdatum of datum: op volgorde. */
+  function momentVan(meting, i, vensters) {
+    var I = window.kmaInstroom, d = meting && /^\d{4}-\d{2}-\d{2}/.test(String(meting.datum || '')) ? String(meting.datum).slice(0, 10).split('-') : null;
+    var w = I && d ? I.opleidingsweek(new Date(+d[0], +d[1] - 1, +d[2])) : null; if (w == null) return i;
+    var uit = 0; vensters.forEach(function (v, j) { if (j && w >= v[0] - 4) uit = j; }); return uit;
+  }
   function momenten() {
-    var I = window.kmaInstroom, ow = I ? I.opleidingsweek() : null, ew = I ? I.eigenWeek() : null, start = I ? I.START[I.lees().soort] : 1, l = lijst();
+    var I = window.kmaInstroom, ow = I ? I.opleidingsweek() : null, ew = I ? I.eigenWeek() : null, start = I ? I.START[I.lees().soort] : 1;
+    var vensters = MOMENTEN.map(function (m, i) { return i === 0 ? [start + m[1] - 1, start + m[2] - 1] : [m[2], m[2] + 2]; }), bij = {};
+    lijst().forEach(function (x, i) { bij[momentVan(x, i, vensters)] = x; });
     return MOMENTEN.map(function (m, i) {
-      var wk = i === 0 ? start + m[1] - 1 : m[2], tot = i === 0 ? start + m[2] - 1 : m[2] + 2;
-      var gedaan = l[i] ? l[i] : null, nu = ow != null && ow >= wk && ow <= tot;
-      return { naam: m[0], van: wk, tot: tot, gedaan: gedaan, nu: nu, over: ow != null && ow < wk ? wk - ow : null, eigenWeek: ew };
+      var wk = vensters[i][0], tot = vensters[i][1];
+      return { naam: m[0], van: wk, tot: tot, gedaan: bij[i] || null, nu: ow != null && ow >= wk && ow <= tot, over: ow != null && ow < wk ? wk - ow : null, eigenWeek: ew };
     });
   }
   /* ---------- Weergave ---------- */
@@ -147,7 +157,7 @@
       lijn = '<div class="kma-groei-lijst">' + TR.map(function (k) {
         var r = verandering(k, a, b), t = KMAHex.BY_KEY[k];
         return '<div class="kma-groei-rij"><span>' + esc(t.name) + '</span><span>' + Math.round(a.d[k]) + ' → ' + Math.round(b.d[k]) + '</span><span class="' + (r && r.echt ? 'kma-echt' : 'muted') + '">' + (r ? (r.echt ? 'echt ' + r.richting : 'binnen de meetfout') : '') + '</span></div>';
-      }).join('') + '</div><p class="muted small">Alleen een verschil groter dan de meetfout heet een echte verandering (reliable change). ' + (a.set === 'lang' && b.set === 'lang' ? 'Twee lange tests: de lijn is zo betrouwbaar mogelijk.' : 'Met de lange test is de lijn betrouwbaarder.') + '</p>';
+      }).join('') + '</div><p class="muted small">Alleen een verschil groter dan de meetfout heet een echte verandering (reliable change, 95% zeker). ' + (a.set === 'lang' && b.set === 'lang' ? 'Twee lange tests: de lijn is zo betrouwbaar mogelijk.' : 'Met de lange test is de lijn betrouwbaarder.') + '</p>';
     }
     return '<div class="kma-card-block kma-metingen" id="kma-metingen"><h4>' + icon('trend') + 'Metingen</h4>' + mm + zonderStart + lijn +
       '<div class="kma-row-btns"><button type="button" class="kma-icon-btn" data-meting="nieuw-kort">Nieuwe meting: kort</button><button type="button" class="kma-icon-btn" data-meting="nieuw-lang">Nieuwe meting: lang</button></div>' +

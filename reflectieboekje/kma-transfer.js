@@ -120,7 +120,7 @@ window.kmaRenameAnswers = function (a) {
   /* ---------------- Decrypt chosen files before the page reads them ----------------
      kma-bridge.js passes every chosen file through window.kmaTransformFile (after unzipping). */
   window.kmaTransformFile = function (f) {
-    if (!f || f.size > 40 * 1024 * 1024 || /^image\//.test(f.type)) return Promise.resolve(f);
+    if (!f || f.size > 120 * 1024 * 1024 || /^image\//.test(f.type)) return Promise.resolve(f);   // 4.41: was 40 MB; een back-up met veel bijlagen is groter
     return f.slice(0, 120).text().then(function (head) {
       if (!/^\s*\{\s*"type"\s*:\s*"kma-enc"/.test(head)) return f;
       return f.text().then(function (t) {
@@ -146,13 +146,20 @@ window.kmaRenameAnswers = function (a) {
 
   /* ---------------- Sharing ---------------- */
   var plainShare = window.kmaShareFile;
+  /** Geeft een belofte terug: true = klaargezet om te delen, false = niet gedeeld (geannuleerd). De app noteert "verstuurd" pas daarna. */
   function shareWith(code, filename, text) {
-    if (!code || !plainShare) return plainShare && plainShare(filename, text);
-    encrypt(text, code, { kind: /Feedback/i.test(filename) ? 'feedback' : 'dossier' }).then(function (t) {
-      plainShare(filename, t);
-      if (window.kmaToast) kmaToast('Versleuteld gedeeld met de groepscode');
+    var deel = function (t) { return plainShare(filename, t) !== false; };
+    if (!plainShare) return Promise.resolve(false);
+    if (!code) {   // 4.41: zonder groepscode is het bestand voor iedereen leesbaar; dat zegt de app nu eerst
+      if (!CVS) return Promise.resolve(deel(text));   // het boekje zegt dit al in "Wat deel je met je teamleider?"
+      return kmaConfirm('Voor dit bestand is er geen groepscode, dus het wordt niet versleuteld. Iedereen die het krijgt, kan het lezen.\n\nMaak liever eerst een groepscode (⋮ → Groepscodes) en deel per groep. Toch zonder code delen?', { ok: 'Toch delen', danger: false }).then(function (ok) { return ok ? deel(text) : false; });
+    }
+    return encrypt(text, code, { kind: /Feedback/i.test(filename) ? 'feedback' : 'dossier' }).then(function (t) {
+      var r = deel(t);
+      if (r && window.kmaToast) kmaToast('Versleuteld gedeeld met de groepscode');
+      return r;
     }, function () {
-      kmaConfirm('Versleutelen lukt niet op dit toestel. Onversleuteld delen?', { danger: false }).then(function (ok) { if (!ok) return; plainShare(filename, text); });
+      return kmaConfirm('Versleutelen lukt niet op dit toestel. Onversleuteld delen?', { danger: false }).then(function (ok) { return ok ? deel(text) : false; });
     });
   }
   if (plainShare && !CVS) {
@@ -194,7 +201,7 @@ window.kmaRenameAnswers = function (a) {
       var a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([t], { type: 'application/json' })); a.download = name;
       document.body.appendChild(a); a.click(); setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 4000);
     };
-    var cvsName = function () { return 'KMA_CVS_Database_Backup_' + new Date().toISOString().split('T')[0] + '.json'; };
+    var cvsName = function () { return 'KMA_CVS_Database_Backup_' + kmaDag() + '.json'; };
     /* 4.33 (punt 6): een beveiligde back-up bevat ook de teamsleutel, de lijst met instructeurs, het peloton en de groepscodes,
        zodat de teamleider na een nieuwe telefoon of herinstallatie zijn team niet opnieuw hoeft op te zetten.
        Zonder wachtwoord blijft het de oude vorm (alleen de lijst cadetten): sleutels nooit onbeveiligd in een bestand. */
@@ -258,26 +265,25 @@ window.kmaRenameAnswers = function (a) {
         }).join('') + '</div><div class="kma-row-btns"><button type="button" class="kma-icon-btn is-primary" data-x="close">Klaar</button></div></div>';
     };
     var title = function () { return 'Groepscodes' + (window.kmaPeloton && kmaPeloton() ? ' · ' + kmaPeloton() : ''); };
-    var ov = sheet(title(), draw(), function (e, ov) {
+    sheet(title(), draw(), function (e, ov) {
       var q = e.target.closest('[data-qr]');
       if (q) { ov.remove(); window.KMAKoppel.showQr(q.getAttribute('data-qr')); return; }
       var b = e.target.closest('[data-new],[data-del]'); if (!b) return;
-      var g = groupCodes(), n = b.getAttribute('data-new') || b.getAttribute('data-del'), x = g[n] || {};
-      if (b.hasAttribute('data-new')) {
-        var kmaGo = function () {
+      var n = b.getAttribute('data-new') || b.getAttribute('data-del'), heeft = !!(groupCodes()[n] || {}).code;
+      // 4.41: opslaan en opnieuw tekenen gebeurt na het antwoord. Voorheen werd er al opgeslagen terwijl de vraag nog op het
+      // scherm stond: "Nieuwe code" en "Uitzetten" veranderden daardoor niets.
+      var zet = function (nieuw) {
+        var g = groupCodes(), x = g[n] || {};
         if (x.code) x.old = (x.old || []).concat([x.code]).slice(-5);
-        x.code = gen();
+        x.code = nieuw; g[n] = x; saveGroupCodes(g);
+        ov.querySelector('.kma-sheet').innerHTML = '<div class="kma-sheet-grip"></div><div class="kma-sheet-title">' + esc(title()) + '</div>' + draw();
       };
-      if (x.code) { kmaConfirm('Een nieuwe code maken voor ' + n + '? Cadetten moeten dan de nieuwe code invullen. Bestanden met de oude code kun je nog steeds openen.', { danger: false }).then(function (ok) { if (ok) kmaGo(); }); return; }
-      kmaGo();
-} else {
-        kmaConfirm('Versleuteld delen uitzetten voor ' + n + '? Je feedback gaat dan onversleuteld.', { ok: 'Uitzetten', danger: true }).then(function (ok) { if (!ok) return;
-        if (x.code) x.old = (x.old || []).concat([x.code]).slice(-5);
-        x.code = '';
-      });
-}
-      g[n] = x; saveGroupCodes(g);
-      ov.querySelector('.kma-sheet').innerHTML = '<div class="kma-sheet-grip"></div><div class="kma-sheet-title">' + esc(title()) + '</div>' + draw();
+      if (b.hasAttribute('data-new')) {
+        if (!heeft) { zet(gen()); return; }
+        kmaConfirm('Een nieuwe code maken voor ' + n + '? Cadetten moeten dan de nieuwe code invullen. Bestanden met de oude code kun je nog steeds openen.', { ok: 'Nieuwe code', danger: false }).then(function (ok) { if (ok) zet(gen()); });
+      } else {
+        kmaConfirm('Versleuteld delen uitzetten voor ' + n + '? Je feedback gaat dan onversleuteld.', { ok: 'Uitzetten', danger: true }).then(function (ok) { if (ok) zet(''); });
+      }
     });
   }
 

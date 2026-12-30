@@ -18,6 +18,7 @@
 (function () {
   'use strict';
   if (window.KMA_PLATFORM !== 'web' || window.kmaWebSafe) return;
+  if (/\/onderzoek(\/|\.html)/i.test(location.pathname || '')) return;   // 4.41: de Onderzoeksapp bewaart zelf niets; hier kwam het boekje in de back-up
   var LS = null; try { LS = window.localStorage; } catch (e) { return; }
   if (!LS) return;
 
@@ -32,11 +33,10 @@
 
   /* ---------------- Welke sleutels horen bij deze app ---------------- */
   // Het boekje en het volgsysteem staan op dezelfde website en delen de opslag.
-  function cvsKey(k) { return /^(idb:)?kma-(cvs|norm)/.test(k); }
   var SKIP = /^(kma-ui-|kma-eula|kma-large$|kma-contrast$|kma-pin-active|kma-cvs-unlocked|preview-pin)/;
   function ours(k) {
     if (!k || SKIP.test(k) || !/^(idb:)?kma/.test(k)) return false;
-    return IS_CVS ? cvsKey(k) : !cvsKey(k);
+    return window.kmaSleutelVan(k) === APP;   // kma-bridge.js: één lijst voor alle apps (4.41)
   }
   // Eigen administratie (kma-ui-: telt niet mee voor de bewaking van andere tabbladen en gaat niet in de back-up)
   var META = 'kma-ui-web-' + APP + '-';
@@ -117,15 +117,26 @@
       : Promise.resolve(confirm('Back-up' + wanneer + ' terugzetten?\n\nWat nu in deze app staat, wordt vervangen door de back-up.'));
     ask.then(function (ok) {
       if (!ok) return;
-      var keys = [];
-      for (var i = 0; i < LS.length; i++) { var k = LS.key(i); if (ours(k)) keys.push(k); }
-      try {
-        keys.forEach(function (k) { LS.removeItem(k); });
-        Object.keys(o.data).forEach(function (k) { if (ours(k)) LS.setItem(k, String(o.data[k])); });
-      } catch (e) { alert('Terugzetten is niet gelukt: ' + (e && e.message || e)); return; }
-      meta('had', new Date().toISOString()); meta('backup', o.gemaakt || new Date().toISOString());
-      alert('Back-up teruggezet.');   // komt na het herladen terug als hij nog openstond (kmaAlert)
-      location.reload();
+      /* 4.41: eerst de bijlagen naar IndexedDB (die passen niet in localStorage), dan pas vervangen. Lukt het schrijven niet,
+         dan komt alles terug zoals het was. Voorheen was bij een te grote back-up alles weg. */
+      var DB = 'kma-cvs-database';
+      var klaar = IS_CVS && o.data[DB] && window.kmaBijlagen && kmaBijlagen.uitTekst ? kmaBijlagen.uitTekst(String(o.data[DB])) : Promise.resolve(o.data[DB]);
+      klaar.catch(function () { return o.data[DB]; }).then(function (dbTekst) {
+        var oud = {};
+        for (var i = 0; i < LS.length; i++) { var k = LS.key(i); if (ours(k)) oud[k] = LS.getItem(k); }
+        var leeg = function () { var ks = []; for (var j = 0; j < LS.length; j++) { var x = LS.key(j); if (ours(x)) ks.push(x); } ks.forEach(function (x) { LS.removeItem(x); }); };
+        try {
+          leeg();
+          Object.keys(o.data).forEach(function (k) { if (ours(k)) LS.setItem(k, String(k === DB && dbTekst ? dbTekst : o.data[k])); });
+        } catch (e) {
+          leeg(); Object.keys(oud).forEach(function (k) { LS.setItem(k, oud[k]); });
+          alert('Terugzetten is niet gelukt: de back-up past niet in de opslag van deze browser. Er is niets veranderd: je gegevens staan er nog zoals ze waren. Zet de back-up terug in de app op je telefoon, of maak ruimte.');
+          return;
+        }
+        meta('had', new Date().toISOString()); meta('backup', o.gemaakt || new Date().toISOString());
+        alert('Back-up teruggezet.');   // komt na het herladen terug als hij nog openstond (kmaAlert)
+        location.reload();
+      });
     });
     return true;
   }

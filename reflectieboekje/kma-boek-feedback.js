@@ -45,7 +45,13 @@
   var RKEY = 'kma-x-receipt';
   function receipt() { try { return JSON.parse(kmaStore.getItem(RKEY)) || null; } catch (e) { return null; } }
   function onlyReceipt(d) {
-    return !Object.keys(d.items || {}).length && !(d.cases5GT || []).length && !(d.casesKorthagen || []).length && !(d.dtfNotes || []).length && !d.form && !(d.plans || []).length && !(d.gesprekken || []).length && !Object.keys(d.drie || {}).length && !(d.afsprakenGedeeld || []).length && !d.verbeterAkkoord;
+    return !Object.keys(d.items || {}).length && !(d.cases5GT || []).length && !(d.casesKorthagen || []).length && !(d.dtfNotes || []).length && !d.form && !(d.plans || []).length && !(d.gesprekken || []).length && !Object.keys(d.drie || {}).length && !(d.afsprakenGedeeld || []).length && !d.verbeterAkkoord &&
+      !(d.toets && Object.keys(d.toets).length) && !(d.aanraden || []).length && !d.observator;   // 4.41: alleen een toets, model of observator is ook feedback
+  }
+  /** Is dit precies wat er al staat (alleen opnieuw verstuurd)? Dan geen "nieuwe feedback" en blijven de datum en je reacties staan. */
+  function zelfde(a, b) {
+    var kaal = function (x) { var o = {}; Object.keys(x).sort().forEach(function (k) { var v = x[k]; if (k === 'date' || k === 'seen' || v == null || v === '' || (typeof v === 'object' && !Object.keys(v).length)) return; o[k] = v; }); return JSON.stringify(o); };
+    return !!a && kaal(a) === kaal(b);
   }
   function accept(d, opt) {
     opt = opt || {};
@@ -64,13 +70,17 @@
       }
     }
     var st = load();
-    st.received = (st.received || []).filter(function (x) { return x.date !== d.date; });
-    st.received.unshift({ date: d.date || new Date().toISOString(), from: d.from || '', items: d.items || {}, cases5GT: d.cases5GT || [], casesKorthagen: Array.isArray(d.casesKorthagen) ? d.casesKorthagen : [], plans: Array.isArray(d.plans) ? d.plans : [], gesprekken: Array.isArray(d.gesprekken) ? d.gesprekken : [], dtfNotes: d.dtfNotes || [], form: d.form || null, toets: d.toets && typeof d.toets === 'object' ? d.toets : null, drie: d.drie && typeof d.drie === 'object' ? d.drie : {},
+    var nieuw = { date: d.date || new Date().toISOString(), from: d.from || '', items: d.items || {}, cases5GT: d.cases5GT || [], casesKorthagen: Array.isArray(d.casesKorthagen) ? d.casesKorthagen : [], plans: Array.isArray(d.plans) ? d.plans : [], gesprekken: Array.isArray(d.gesprekken) ? d.gesprekken : [], dtfNotes: d.dtfNotes || [], form: d.form || null, toets: d.toets && typeof d.toets === 'object' ? d.toets : null, drie: d.drie && typeof d.drie === 'object' ? d.drie : {},
       // 4.30 (punten 18, 29): aangeraden model en voorgestelde observator (alleen bekende sleutels en korte tekst)
       aanraden: Array.isArray(d.aanraden) ? d.aanraden.filter(function (k) { return ['woop', 'gas', 'roos', 'aar'].indexOf(k) >= 0; }) : [], observator: typeof d.observator === 'string' ? d.observator.slice(0, 60) : '',
       // 4.18.0 (OER 3.7.3c en 3.7.3e): melding dat afspraken gedeeld zijn, akkoord op het verbeterplan
       afsprakenGedeeld: Array.isArray(d.afsprakenGedeeld) ? d.afsprakenGedeeld.filter(function (x) { return x && typeof x.at === 'string'; }).slice(-10) : [],
-      verbeterAkkoord: d.verbeterAkkoord && typeof d.verbeterAkkoord === 'object' && typeof d.verbeterAkkoord.at === 'string' ? { gesprek: String(d.verbeterAkkoord.gesprek || ''), at: d.verbeterAkkoord.at, by: String(d.verbeterAkkoord.by || '') } : null });
+      verbeterAkkoord: d.verbeterAkkoord && typeof d.verbeterAkkoord === 'object' && typeof d.verbeterAkkoord.at === 'string' ? { gesprek: String(d.verbeterAkkoord.gesprek || ''), at: d.verbeterAkkoord.at, by: String(d.verbeterAkkoord.by || '') } : null };
+    if (opt.quiet && zelfde((st.received || [])[0], nieuw)) return 'zelfde';
+    st.received = (st.received || []).filter(function (x) { return x.date !== nieuw.date; });
+    st.received.push(nieuw);
+    // 4.41: op datum; een ouder bestand dat je later inleest, komt niet meer bovenop de nieuwste feedback
+    st.received.sort(function (a, b) { return String(b.date || '').localeCompare(String(a.date || '')); });
     st.received = st.received.slice(0, 10);
     save(st);
     toast(opt.quiet ? 'Nieuwe feedback van je teamleider' : 'Feedback van je teamleider ingelezen');
@@ -101,7 +111,7 @@
     window.importBackupFile = importBackupFile = function (event) {
       var input = event && event.target, f = input && input.files && input.files[0];
       if (!f) return origImport.apply(this, arguments);
-      var self = this, args = arguments;
+      var self = this;
       // The file input is cleared right after this handler, so hand the original a stable copy of the event.
       var ev = { target: { files: [f], value: '' } };
       f.text().then(function (t) {

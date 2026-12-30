@@ -124,9 +124,10 @@
     'bruikbaar.norm': OPT(INT(1, 5)), 'bruikbaar.schaal': OPT(INT(1, 5)), 'bruikbaar.roos': OPT(INT(1, 5))
   };
   function keyOk(path) {
-    if (SCHEMA[path]) return SCHEMA[path];
+    var eigen = function (p) { return Object.prototype.hasOwnProperty.call(SCHEMA, p) ? SCHEMA[p] : null; };   // 4.41: niet 'constructor' en dergelijke
+    if (eigen(path)) return eigen(path);
     var gen = path.replace(/\.\d+(?=\.|$)/g, '.*').replace(/^(domein240|domein|facet|v4|zelfbeoordeling|beoordeling)\.[^.]+/, '$1.*');
-    return SCHEMA[gen] || null;
+    return eigen(gen);
   }
   var OBJ = /^(domein240|domein|facet|v4|v4\.[^.]+|zelfbeoordeling|beoordeling|bruikbaar|leary\.\d+|kaarten\.\d+)$/;
   /** Lijst met problemen; leeg = in orde. */

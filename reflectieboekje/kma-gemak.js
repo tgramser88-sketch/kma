@@ -14,12 +14,14 @@
   var st = function () { return window.kmaStore || window.localStorage; };
   function getJ(k, d) { try { var v = JSON.parse(st().getItem(k)); return v && typeof v === 'object' ? v : d; } catch (e) { return d; } }
   function setJ(k, v) { try { st().setItem(k, JSON.stringify(v)); } catch (e) {} }
-  function esc(t) { return String(t == null ? '' : t).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
   function toast(m) { if (window.kmaToast) kmaToast(m); }
 
   /* ---------------- 1. Concepten ---------------- */
   var CKEY = 'kma-x-concepten', IDS = ['kk-sit', 'kk-feit', 'kk-eff', 'kk-tip', 'kk-focus', 'dtf-fact-input'];
-  var MAXAGE = 14 * 864e5, suppress = 0, told = {}, timer = null;
+  var MAXAGE = 14 * 864e5, suppress = 0, told = {}, timer = null, timerK = '';
+  /* 4.41: in het CadetVolgSysteem hoort een concept bij één cadet. Eerst stond de halve notitie over de ene cadet ook klaar in
+     het dossier van de volgende. */
+  function sleutel(id) { var c = null; try { c = typeof activeCadetId !== 'undefined' ? activeCadetId : null; } catch (e) { c = null; } return c == null ? id : id + '@' + c; }
   function isConcept(el) { return el && el.id && (IDS.indexOf(el.id) >= 0 || el.hasAttribute('data-concept')) && /^(TEXTAREA|INPUT)$/.test(el.tagName); }
   function drafts() {
     var d = getJ(CKEY, {}), now = Date.now(), ch = false;
@@ -30,20 +32,21 @@
   document.addEventListener('input', function (e) {
     var el = e.target; if (!isConcept(el)) return;
     el.__kmaTouched = true;
-    clearTimeout(timer);
+    var k = sleutel(el.id);   // nu vastleggen: na 400 ms kan er al een ander dossier open staan
+    clearTimeout(timer); timerK = k;
     timer = setTimeout(function () {
       var d = drafts(), v = String(el.value || '');
-      if (v.trim()) d[el.id] = { v: v.slice(0, 4000), at: Date.now() }; else delete d[el.id];
+      if (v.trim()) d[k] = { v: v.slice(0, 4000), at: Date.now() }; else delete d[k];
       setJ(CKEY, d);
     }, 400);
   }, true);
   function restore() {
     if (Date.now() < suppress) return;
     var d = drafts();
-    Object.keys(d).forEach(function (id) {
-      var el = document.getElementById(id);
-      if (!el || el.__kmaRestored || el.__kmaTouched || String(el.value || '').trim()) return;
-      el.__kmaRestored = true; el.value = d[id].v;
+    Object.keys(d).forEach(function (k) {
+      var id = k.split('@')[0], el = document.getElementById(id);
+      if (sleutel(id) !== k || !el || el.__kmaRestored || el.__kmaTouched || String(el.value || '').trim()) return;
+      el.__kmaRestored = true; el.value = d[k].v;
       var form = el.closest && el.closest('.kma-dtf-form.closed'); if (form) form.classList.remove('closed');
       if (!told[id]) { told[id] = true; toast('Je concept is teruggezet. Je kunt verder waar je was.'); }
     });
@@ -56,7 +59,7 @@
     suppress = Date.now() + 1500;
     setTimeout(function () {
       var d = drafts(), ch = false;
-      Object.keys(d).forEach(function (id) { var el = document.getElementById(id); if (!el || !String(el.value || '').trim()) { delete d[id]; ch = true; } });
+      Object.keys(d).forEach(function (k) { var id = k.split('@')[0], el = document.getElementById(id); if (sleutel(id) !== k) return; if (!el || !String(el.value || '').trim()) { delete d[k]; ch = true; } });
       if (ch) setJ(CKEY, d);
     }, 900);
   }, true);
@@ -188,5 +191,14 @@
     }, 1500);
   }
 
-  window.kmaGemak = { drafts: drafts, keuze: keuze, _ids: IDS };
+  /** Het concept van dit veld (in het CVS: van dit dossier), of ''. */
+  function concept(id) { var x = drafts()[sleutel(id)]; return x ? x.v : ''; }
+  /** 4.41: het veld is opgeslagen. Het concept gaat meteen weg; anders stond de opgeslagen tekst daarna weer klaar als nieuw. */
+  function klaar(id) {
+    var k = sleutel(id), d = drafts();
+    if (timerK === k) clearTimeout(timer);
+    if (d[k]) { delete d[k]; setJ(CKEY, d); }
+    suppress = Math.max(suppress, Date.now() + 300);
+  }
+  window.kmaGemak = { drafts: drafts, concept: concept, klaar: klaar, keuze: keuze, _ids: IDS };
 })();

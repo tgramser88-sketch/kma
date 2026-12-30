@@ -16,7 +16,8 @@
  *
  * - De cadet versleutelt zijn dossier met de openbare teamsleutel (RSA-OAEP + AES-GCM): andere cadetten
  *   kunnen het niet lezen, ook al zitten ze in dezelfde map. De cadet controleert de teamsleutel met zijn
- *   groepscode, zodat niemand een eigen sleutel kan onderschuiven.
+ *   groepscode. Verandert de teamsleutel (nieuwe telefoon of nieuwe sleutel van de teamleider), dan deelt de app niets
+ *   tot de cadet dat bevestigt (4.41): iemand die de groepscode kent, kan zo geen eigen sleutel onderschuiven.
  * - Elke cadet maakt een eigen geheime sleutel en geeft die versleuteld mee in zijn dossier; de teamleider
  *   versleutelt zijn feedback daarmee. Zo kan alleen die cadet zijn feedback lezen.
  * - Wat de cadet deelt volgt de deel-schakelaars per hoofdstuk; het gaat automatisch (bij openen, elke minuut).
@@ -161,7 +162,20 @@
     return v;
   }
   var BUS_RE = /^(.+)\.(\d{8}T\d{9}Z)-([A-Za-z0-9]{1,16})\.json$/;
-  function busStempel() { return new Date().toISOString().replace(/[-:.]/g, ''); }
+  function kort(d) { return d.toISOString().replace(/[-:.]/g, ''); }
+  /** Tijdstempel voor een nieuw busbestand: altijd later dan `na`. 4.41: liep de klok van een telefoon even voor, dan leek
+      alles wat hij daarna schreef ouder en bleef het liggen. */
+  function busStempel(na) {
+    var t = kort(new Date()), m = /^(\d{4})(\d\d)(\d\d)T(\d\d)(\d\d)(\d\d)(\d{3})Z$/.exec(na || '');
+    return m && t <= na ? kort(new Date(Date.UTC(+m[1], m[2] - 1, +m[3], +m[4], +m[5], +m[6], +m[7]) + 1)) : t;
+  }
+  function isJson(t) { try { JSON.parse(t); return true; } catch (e) { return false; } }
+  /** JSON uit de deelmap: veilig gemaakt, zonder melding op het scherm. Te nieuw bestand: fout 'kma-te-nieuw'. */
+  function leesStil(t) {
+    var o = JSON.parse(t); if (!window.KMAData) return o;
+    var r = KMAData.inkomend(o); if (!r.ok) throw new Error('kma-te-nieuw');
+    return r.data;
+  }
   /** Alle busbestanden in dir/bus, als [{naam, stempel, toestel, file}], nieuwste eerst. */
   function busLijst(dir) {
     dir = String(dir || '').replace(/\/$/, '');
@@ -172,17 +186,19 @@
   /** Schrijft txt als nieuw busbestand en (voor oudere versies) als dir/naam.json. true als het busbestand is geschreven. */
   function busSchrijf(dir, naam, txt) {
     dir = String(dir || '').replace(/\/$/, '');
-    var t = apparaat(), ok = F.write(dir + '/bus/' + naam + '.' + busStempel() + '-' + t + '.json', txt);
+    var vorig = busLijst(dir).filter(function (x) { return x.naam === naam; })[0];
+    var t = apparaat(), ok = F.write(dir + '/bus/' + naam + '.' + busStempel(vorig && vorig.stempel) + '-' + t + '.json', txt);
     if (!ok) return F.write(dir + '/' + naam + '.json', txt);   // map niet te schrijven: dan in elk geval het vaste bestand
     F.write(dir + '/' + naam + '.json', txt);
     busLijst(dir).filter(function (x) { return x.naam === naam && x.toestel === t; }).slice(2).forEach(function (x) { F.remove(dir + '/bus/' + x.file); });
     return true;
   }
-  /** Leest de nieuwste versie: het jongste busbestand, anders dir/naam.json. */
+  /** Leest de nieuwste versie: het jongste busbestand, anders dir/naam.json. 4.41: een half gesynchroniseerd (afgekapt)
+      bestand wordt overgeslagen; dan geldt de versie ervoor tot het hele bestand er is. */
   function busLees(dir, naam) {
     dir = String(dir || '').replace(/\/$/, '');
     var l = busLijst(dir).filter(function (x) { return x.naam === naam; });
-    for (var i = 0; i < l.length; i++) { var t = F.read(dir + '/bus/' + l[i].file); if (t) return t; }
+    for (var i = 0; i < l.length; i++) { var t = F.read(dir + '/bus/' + l[i].file); if (t && isJson(t)) return t; }
     return F.read(dir + '/' + naam + '.json');
   }
   /** Namen (zonder .json) waarvoor in dir een vast bestand of een busbestand staat. */
@@ -199,7 +215,17 @@
      altijd de eerste; wat in de tweede staat, kwam niet binnen. De Android-app noemt een dubbele map in de lijst
      "naam§2" (iPhone/OneDrive: "naam (1)"). Hier wordt alles uit de dubbele map gekopieerd naar de eerste (een
      bestand dat er al staat alleen als het in de dubbele map nieuwer is) en pas als alles is overgezet, gaat de
-     dubbele map weg. Er gaat dus niets verloren. Twee verschillende teamsleutels: niet samenvoegen, wel melden. */
+     dubbele map weg. Er gaat dus niets verloren. Twee verschillende teamsleutels: niet samenvoegen, wel melden.
+     4.41: alleen mappen die van de KMA-apps zijn. Wie zijn hele OneDrive koos, heeft daar ook andere mappen staan zoals
+     "Foto's (1)"; die raakt de app niet aan. Staat er in een dubbele map iets wat de app niet kent, dan blijft hij staan. */
+  var KMAMAP = { pelotons: 1, cadetten: 1, kameraden: 1, reservekopie: 1, onderzoek: 1, staf: 1, uitnodigingen: 1, ontvangst: 1, bus: 1 };
+  var VERVANGBAAR = /^(teamsleutel|dossier|feedback|ontvangst)\.json$|(^|\/)staf\//;
+  function isPeloton(pad) { return F.list(pad).some(function (f) { return f.dir ? f.name === 'cadetten' || f.name === 'staf' : f.name === 'teamsleutel.json'; }); }
+  function vanKma(dir, naam) {
+    if (KMAMAP[naam]) return true;
+    if (/(^|\/)(cadetten|kameraden|reservekopie|onderzoek)(\/|$)/.test(dir)) return true;      // mappen met een code, binnen een map van de app
+    return (dir === '' || /(^|\/)pelotons$/.test(dir)) && isPeloton((dir ? dir + '/' : '') + naam);
+  }
   var DUBBEL_RE = /^(.+?)(?:§(\d{1,3})| \((\d{1,3})\))$/;
   function dubbelBasis(naam) { var m = DUBBEL_RE.exec(naam); return m ? m[1] : ''; }
   function sleutelPub(dir) { try { var o = JSON.parse(F.read(dir + 'teamsleutel.json') || 'null'); return o && o.pub || ''; } catch (e) { return ''; } }
@@ -211,12 +237,17 @@
     F.list(van).forEach(function (f) {
       var nm = f.dir ? (dubbelBasis(f.name) || f.name) : (/§\d{1,3}$/.test(f.name) ? dubbelBasis(f.name) : f.name);
       var a = van + '/' + f.name, b = naar + '/' + nm;
+      if (!f.dir && !/\.(json|kmar|kma)$/i.test(nm)) { r.ok = false; return; }   // geen bestand van de app: niet als tekst kopiëren
       if (f.dir) { var x = voegSamen(a, b, diepte + 1); r.n += x.n; if (!x.ok) r.ok = false; return; }
       var t = F.read(a);
       if (t == null) { r.ok = false; return; }
       var al = doel['f:' + nm];
-      if (al && (Number(f.mod) || 0) <= (Number(al.mod) || 0)) return;
       if (al && F.read(b) === t) return;
+      if (al && (Number(f.mod) || 0) <= (Number(al.mod) || 0)) {
+        if (VERVANGBAAR.test(nm) || VERVANGBAAR.test(b)) return;                  // hiervan telt alleen de nieuwste versie
+        b = naar + '/' + nm.replace(/(\.[a-z]+)$/i, '-dubbel$1');                  // iets anders (bijv. een reservekopie): allebei bewaren
+        if (F.read(b) === t) return;
+      }
       if (F.write(b, t) && F.read(b) === t) r.n++; else r.ok = false;
     });
     return r;
@@ -230,7 +261,7 @@
       lijst.forEach(function (f) {
         if (!f.dir) return;
         var b = dubbelBasis(f.name);
-        if (!b || !mappen[b]) return;
+        if (!b || !mappen[b] || !vanKma(dir, b)) return;
         var van = (dir ? dir + '/' : '') + f.name, naar = (dir ? dir + '/' : '') + b;
         var p1 = sleutelPub(naar + '/'), p2 = sleutelPub(van + '/');
         if (p1 && p2 && p1 !== p2) { uit.conflict.push(van); return; }
@@ -240,7 +271,7 @@
       });
       if (d <= 0) return;
       lijst.forEach(function (f) {
-        if (!f.dir || f.name === 'bus' || (dubbelBasis(f.name) && mappen[dubbelBasis(f.name)])) return;
+        if (!f.dir || f.name === 'bus' || (dubbelBasis(f.name) && mappen[dubbelBasis(f.name)]) || !vanKma(dir, f.name)) return;
         loop((dir ? dir + '/' : '') + f.name, d - 1);
       });
     };
@@ -335,7 +366,7 @@
       if (e.target.closest('[data-c="again"]')) { ov.remove(); opnieuw(); return; }
       if (!e.target.closest('[data-c="rap"]')) return;
       try { if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(rap).catch(function () {}); } catch (x) {}
-      if (window.kmaShareFile) kmaShareFile('KMA_Foutrapport_' + new Date().toISOString().slice(0, 10) + '.txt', rap);
+      if (window.kmaShareFile) kmaShareFile('KMA_Foutrapport_' + kmaDag() + '.txt', rap);
       toast('Foutrapport gekopieerd en klaar om te delen');
     });
   }
@@ -344,6 +375,9 @@
     var laatst = 0, go = function () { if (document.hidden || Date.now() - laatst < 20000) return; laatst = Date.now(); window.kmaDeelSync(false); };
     document.addEventListener('visibilitychange', go); window.addEventListener('focus', go); window.addEventListener('online', go); document.addEventListener('resume', go);
   }
+  /** Controlegetal van een teamsleutel: teamleider en cadet kunnen het vergelijken ("1A2B 3C4D 5E6F"). */
+  function vinger(pub) { return subtle.digest('SHA-256', enc.encode('kma-controlegetal:' + pub)).then(function (h) { return Array.prototype.map.call(new Uint8Array(h).slice(0, 6), function (x) { return ('0' + x.toString(16)).slice(-2); }).join('').toUpperCase().replace(/(.{4})(?=.)/g, '$1 '); }); }
+  var SCHRIJFFOUT = 'De app kan niet in de deelmap schrijven. Kijk of je de map in OneDrive of SharePoint mag bewerken (niet alleen bekijken).';
   function oud(iso, uren) { return !iso || Date.now() - new Date(iso).getTime() > uren * 3600000; }
 
   /* =====================================================================================
@@ -367,6 +401,34 @@
         return g ? { g: g, pub: o.pub, pel: o.peloton || '' } : { no: 1 };
       });
     };
+    /* 4.41: een andere teamsleutel dan je gewend bent, met dezelfde groepscode. Dat klopt als de teamleider een nieuwe telefoon
+       of een nieuwe sleutel heeft, maar iedereen met de groepscode kan het ook zelf doen. De cadet beslist. */
+    var SLEUTELVRAAG = 'De teamsleutel van je peloton is veranderd. Er wordt niets gedeeld tot jij dit bevestigt (Deelmap → Nieuwe teamsleutel).';
+    var vraagSleutel = function () {
+      var n = S().nieuwePub; if (!n || !n.pub) return Promise.resolve(false);
+      return vinger(n.pub).then(function (v) {
+        return kmaConfirm('De teamsleutel van je peloton is veranderd.\n\nDat klopt als je teamleider een nieuwe telefoon heeft of een nieuwe teamsleutel maakte. Vraag het even na. In de Deelmap van je teamleider moet dit controlegetal staan:\n\n' + v + '\n\nZolang je dit niet bevestigt, deelt de app niets.', { ok: 'Klopt, verder delen', cancel: 'Nog niet', danger: false });
+      }).then(function (ok) {
+        if (!ok) return false;
+        var s = S(); s.pub = n.pub; s.group = n.g; s.base = n.base; s.peloton = n.pel; s.code = norm(window.KMAX ? KMAX.myCode() : ''); s.lastUp = ''; s.err = ''; delete s.nieuwePub; save(s);
+        return true;
+      });
+    };
+    /** Zelf één keer vragen (niet over het pincodescherm heen); daarna staat het in Deelmap. */
+    var vraagEenKeer = function () {
+      var s = S(), slot = document.getElementById('pin-lock-screen');
+      if (!s.nieuwePub || s.gevraagd === s.nieuwePub.pub || document.hidden || (slot && slot.classList.contains('active'))) return;
+      s.gevraagd = s.nieuwePub.pub; save(s);
+      vraagSleutel().then(function (ok) { if (ok) window.kmaDeelSync(true); });
+    };
+    window.kmaDeelNieuweSleutel = vraagSleutel;
+    /** Weghalen wat dit toestel zelf in een andere cadetmap zette (nummer verbeterd of ander peloton); andermans bestanden blijven. */
+    var ruimOudeMap = function (dir) {
+      var eigen = busLijst(dir).filter(function (x) { return x.naam === 'dossier' && x.toestel === apparaat(); });
+      var vast = F.read(dir + '/dossier.json');
+      if (vast != null && eigen.some(function (x) { return F.read(dir + '/bus/' + x.file) === vast; })) F.remove(dir + '/dossier.json');
+      eigen.forEach(function (x) { F.remove(dir + '/bus/' + x.file); });
+    };
     /** Finds the team key that belongs to the group code: first the known peloton, then the one from the QR code,
         then every peloton in the map, then the map itself (older versions). Returns the reason when none fits. */
     var verify = function () {
@@ -380,8 +442,9 @@
       add('');
       // 4.31: koos de cadet de map pelotons zelf, dan staan de pelotons direct in de gekozen map
       F.list('').forEach(function (d) { if (d.dir && !/^(pelotons|cadetten|kameraden|reservekopie|onderzoek|staf|uitnodigingen)$/.test(d.name)) add(d.name + '/'); });
-      var found = 0, bad = 0;
+      var found = 0, bad = 0, anders = null;
       var tryAt = function (i) {
+        if (i >= cand.length && anders) { var s4 = S(); s4.nieuwePub = anders; save(s4); return Promise.resolve(SLEUTELVRAAG); }
         if (i >= cand.length) return Promise.resolve(!found ? 'In deze map staat (nog) geen teamsleutel. Kies de map die je teamleider heeft ingesteld.' :
           bad === found ? 'De teamsleutel in deze map is beschadigd.' : 'Deze map hoort niet bij jouw groepscode. Vraag je teamleider om de juiste map of code.');
         return checkAt(cand[i], code).then(function (r) {
@@ -390,6 +453,8 @@
           if (r.bad) { bad++; return tryAt(i + 1); }
           if (r.no) return tryAt(i + 1);
           var s2 = S();
+          if (s2.pub && s2.pub !== r.pub && (!s2.code || s2.code === norm(code))) { if (!anders) anders = { pub: r.pub, g: r.g, base: cand[i], pel: r.pel }; return tryAt(i + 1); }   // 4.41: eerst bevestigen
+          delete s2.nieuwePub; s2.code = norm(code);
           if ((s2.base || '') !== cand[i] || s2.pub !== r.pub) s2.lastUp = '';   // new place: share the dossier again
           s2.pub = r.pub; s2.group = r.g; s2.base = cand[i]; s2.peloton = r.pel; save(s2); return '';
         });
@@ -425,14 +490,16 @@
       if (heeftNieuw && F.read(oudPad) != null) F.remove(oudPad);
       return sha(body).then(function (h) {
         if (h === s.lastUp && heeftNieuw) return false;
-        p.sharedAt = new Date().toISOString(); p.deelKey = myKey(); p.groep = s.group || ''; p.peoplesoft = ps(); p.via = 'deelmap';
+        // 4.41: altijd later dan de vorige keer, ook als de klok van de telefoon is teruggezet
+        p.sharedAt = new Date(Math.max(Date.now(), (Date.parse(s.lastUpAt || '') || 0) + 1)).toISOString(); p.deelKey = myKey(); p.groep = s.group || ''; p.peoplesoft = ps(); p.via = 'deelmap';
         return sealTo(JSON.stringify(p), s.pub).then(function (sealed) {
           if (!busSchrijf(dirN, 'dossier', sealed)) throw new Error('schrijven');   // 4.35 (U16): busbestand
           // 4.30: na de overstap het eigen oude dossier (map met nummer) weghalen; feedback daar blijft leesbaar
           if (F.read(oudPad) != null) F.remove(oudPad);
           // 4.34.1: een conflictkopie kan juist de nieuwste versie zijn geweest; na opruimen staat de zojuist geschreven versie er
           opruimen(cbase() + psDir(ps()), ['dossier.json']);
-          s = S(); s.lastUp = h; s.lastUpAt = p.sharedAt; save(s);
+          s = S(); if (s.map && s.map !== dirN) try { ruimOudeMap(s.map); } catch (e) { /* map weg */ }
+          s.map = dirN; s.lastUp = h; s.lastUpAt = p.sharedAt; save(s);
           if (window.kmaMarkShared) kmaMarkShared('de deelmap');
           return true;
         });
@@ -460,13 +527,18 @@
       return 'Verstuurd; nog niet opgehaald door je teamleider';
     };
     window.kmaDeelOntvangst = ontvangstTekst;
+    var teNieuw = false;
     var down = function () {
+      teNieuw = false;
       var t = busLees(cbase() + psDir(ps()), 'feedback') || F.read(cbase() + psDirOud(ps()) + '/feedback.json'); if (!t) return Promise.resolve(false);
-      var o; try { o = kmaLees(t); } catch (e) { return Promise.resolve(false); }
+      var o; try { o = leesStil(t); } catch (e) { return Promise.resolve(false); }
       return decK(o, myKey()).then(function (txt) {
-        var d = kmaLees(txt), s = S();
+        var d, s = S();
+        try { d = leesStil(txt); } catch (e) { teNieuw = e.message === 'kma-te-nieuw'; return false; }
         if (!d || d.type !== 'kma-feedback' || d.date === s.lastFb) return false;
-        if (window.kmaFeedback && kmaFeedback.accept(d, { quiet: true }) !== false) { s = S(); s.lastFb = d.date; save(s); return true; }
+        // 4.41: alleen jij kunt dit bestand openen, dus geen vraag of de naam klopt (na trouwen of een verbeterde naam bleef de feedback weg)
+        var r = window.kmaFeedback ? kmaFeedback.accept(d, { quiet: true, nameOk: true }) : false;
+        if (r !== false) { s = S(); s.lastFb = d.date; save(s); return r !== 'zelfde'; }
         return false;
       }, function () { return false; });
     };
@@ -477,13 +549,19 @@
       if (!ps()) { if (manual) toast('Vul eerst je Peoplesoft-nummer in (bij Profiel, hoofdstuk 0); daaruit maakt de app de (versleutelde) naam van jouw map.', 'error'); return Promise.resolve(null); }
       busy = true;
       return verify().then(function (err) {
-        if (err) { var s = S(); s.err = err; save(s); if (manual) toast(err, 'error'); return null; }
+        if (err) {
+          var s = S(); s.err = err; save(s);
+          if (s.nieuwePub && manual) { setTimeout(function () { vraagSleutel().then(function (ok) { if (ok) window.kmaDeelSync(true); }); }, 0); return null; }
+          if (s.nieuwePub) setTimeout(vraagEenKeer, 0);
+          if (manual) toast(err, 'error');
+          return null;
+        }
         return up().then(function (sent) { return down().then(function (got) { return ontvangst().then(function () { return got; }); }).then(function (got) {
-          var s = S(); s.err = ''; s.lastSync = new Date().toISOString(); save(s);
+          var s = S(); s.err = teNieuw ? 'De feedback van je teamleider is gemaakt met een nieuwere versie. Werk deze app bij; daarna komt de feedback vanzelf binnen.' : ''; s.lastSync = new Date().toISOString(); save(s);
           if (manual) toast(sent || got ? (sent ? 'Je dossier is gedeeld' : '') + (sent && got ? ' · ' : '') + (got ? 'nieuwe feedback ontvangen' : '') : 'Alles is bijgewerkt');
           return { sent: sent, got: got };
         }); });
-      }).catch(function () { var s = S(); s.err = 'De deelmap kon niet worden bijgewerkt. Is de map nog bereikbaar?'; save(s); if (manual) toast(s.err, 'error'); return null; })
+      }).catch(function (e) { var s = S(); s.err = e && e.message === 'schrijven' ? SCHRIJFFOUT : 'De deelmap kon niet worden bijgewerkt. Is de map nog bereikbaar?'; save(s); if (manual) toast(s.err, 'error'); return null; })
         .then(function (r) { busy = false; return r; }, function () { busy = false; });
     };
   window.kmaDeelStatus = function () { var s = S(); return { on: !!s.on && F.ok(), name: F.name(), last: s.lastSync || '', bij: bijgewerkt(s.lastSync), err: s.err || '', group: s.group || '', peloton: s.peloton || '', ontvangst: ontvangstTekst() }; };
@@ -519,7 +597,7 @@
       var body = '<p class="muted">Een gedeelde map die je teamleider heeft ingesteld (bijv. in OneDrive of SharePoint). De hoofdstukken die je deelt gaan automatisch en versleuteld naar je eigen map daarin; feedback van je teamleider komt vanzelf binnen. Andere cadetten kunnen jouw gegevens niet lezen.</p>' +
         (kp && kp.m && !on ? '<p class="kma-koppel-hint">Je teamleider: de deelmap staat in <b>' + esc(kp.m) + '</b></p>' : '') +
         row('Map', on ? esc(F.name()) : 'niet gekoppeld') + (on && s.peloton ? row('Peloton', esc(s.peloton)) : '') + (on ? row('Groep', esc(s.group || '-')) + row('Bijgewerkt', esc(ago(s.lastSync)) + ' · automatisch') + (ontvangstTekst() ? row('Je dossier', esc(ontvangstTekst()), /Gelezen|Ontvangen/.test(ontvangstTekst()) ? 'ok' : '') : '') : '') +
-        (s.err && on ? '<p class="kma-code-err">' + esc(s.err) + '</p>' : '') + (!on ? '<p class="muted small kma-deel-tip">' + TIP_BESCHIKBAAR + '</p>' : '') +
+        (s.err && on ? '<p class="kma-code-err">' + esc(s.err) + '</p>' : '') + (s.nieuwePub && on ? '<div class="kma-row-btns kma-deel-btns"><button type="button" class="kma-icon-btn is-primary" data-d="sleutel">Nieuwe teamsleutel</button></div>' : '') + (!on ? '<p class="muted small kma-deel-tip">' + TIP_BESCHIKBAAR + '</p>' : '') +
         (!window.KMAX || !KMAX.myCode() ? '<p class="kma-code-err">Koppel eerst met je teamleider (⋮ → Koppelen met je teamleider) of vul de groepscode in.</p>' : '') +
         '<div class="kma-row-btns">' + (on ? '<button type="button" class="kma-icon-btn" data-d="off">Ontkoppelen</button><button type="button" class="kma-icon-btn is-primary" data-d="check">Deelmap controleren</button>' :
           '<button type="button" class="kma-icon-btn" data-x="close">Annuleren</button><button type="button" class="kma-icon-btn is-primary" data-d="pick">Map kiezen</button>') + '</div>' +
@@ -531,15 +609,18 @@
           pick(function (ok) {
             if (!ok) return;
             verify().then(function (err) {
+              return err && S().nieuwePub ? vraagSleutel().then(function (ok) { return ok ? '' : err; }) : err;
+            }).then(function (err) {
               if (err) { alert(err); return; }
               var s2 = S(); s2.on = true; s2.lastUp = ''; save(s2); toast('Deelmap gekoppeld. Tip: zet de map in OneDrive op "Altijd behouden op dit apparaat".'); window.kmaDeelSync(true);
             });
           });
-        } else if (e.target.closest('[data-d="sync"]')) { ov.remove(); window.kmaDeelSync(true); }
+        } else if (e.target.closest('[data-d="sleutel"]')) { ov.remove(); vraagSleutel().then(function (ok) { if (ok) window.kmaDeelSync(true); }); }
+        else if (e.target.closest('[data-d="sync"]')) { ov.remove(); window.kmaDeelSync(true); }
         else if (e.target.closest('[data-d="check"]')) { ov.remove(); window.kmaDeelControle(); }
         else if (e.target.closest('[data-d="off"]')) {
           kmaConfirm('Deelmap ontkoppelen? Je dossier wordt dan niet meer automatisch gedeeld.', { ok: 'Ontkoppelen', danger: true }).then(function (ok) { if (!ok) return;
-          var s3 = S(); s3.on = false; save(s3); try { A.sharedClear(); } catch (x) {} ov.remove(); toast('Deelmap ontkoppeld');
+          var s3 = S(); s3.on = false; s3.pub = ''; delete s3.nieuwePub; save(s3); try { A.sharedClear(); } catch (x) {} ov.remove(); toast('Deelmap ontkoppeld');
         });
 }
       });
@@ -554,7 +635,7 @@
   /* =====================================================================================
      CadetVolgSysteem
      ===================================================================================== */
-  var CK = 'kma-cvs-deel', TK = 'kma-cvs-teamkey', PK = 'kma-cvs-peloton', SK = 'kma-cvs-staff', MK = 'kma-cvs-staffme';
+  var WK = 'kma-cvs-deel-weg', CK = 'kma-cvs-deel', TK = 'kma-cvs-teamkey', PK = 'kma-cvs-peloton', SK = 'kma-cvs-staff', MK = 'kma-cvs-staffme';
   var S2 = function () { return getJ(CK, { written: {} }); };
   var save2 = function (s) { setJ(CK, s); };
   var team = function () { return getJ(TK, null); };
@@ -666,53 +747,131 @@
     });
   }
   function silent(f) { var a = window.alert; window.alert = function () {}; try { return f(); } finally { window.alert = a; } }
-  /** Read every cadet folder of the peloton. */
+  /* 4.41: verwijderde cadetten. De app van zo'n cadet deelt gewoon door; zonder deze lijst stond hij na een minuut weer in het
+     overzicht (ook na afloop van de bewaartermijn). Bewaard wordt alleen de code van de map, geen naam of nummer. Voegt de
+     teamleider de cadet zelf weer toe, dan telt de deelmap ook weer mee. map: 1 = de map moet nog weg (na "Ongedaan maken"). */
+  function wegLijst() { return getJ(WK, {}); }
+  function wegMap(c, map) {
+    var p = cps(c); if (!p) return;
+    var w = wegLijst(), grens = Date.now() - 2 * 365 * 864e5;
+    Object.keys(w).forEach(function (k) { if (!w[k] || (Date.parse(w[k].at) || 0) < grens) delete w[k]; });
+    w[psHash(p)] = map ? { at: new Date().toISOString(), map: 1 } : { at: new Date().toISOString() };
+    setJ(WK, w);
+  }
+  window.kmaDeelVergeet = function (c) { wegMap(c, role() === 'teamleider'); };
+  window.kmaDeelTerug = function (c) { var p = cps(c), w = wegLijst(); if (p && w[psHash(p)]) { delete w[psHash(p)]; setJ(WK, w); } };
+  /** De mappen van verwijderde cadetten opruimen, een minuut na het verwijderen (dan kan het niet meer ongedaan worden gemaakt). */
+  function wegOpruimen() {
+    var w = wegLijst(), anders = false;
+    Object.keys(w).forEach(function (h) {
+      if (cadets.some(function (c) { return cps(c) && psHash(cps(c)) === h; })) { delete w[h]; anders = true; return; }
+      if (!w[h].map || Date.now() - (Date.parse(w[h].at) || 0) < 60000 || role() !== 'teamleider') return;
+      F.remove(base() + 'cadetten/' + h);
+      F.list(base() + 'cadetten').forEach(function (d) { if (d.dir && psHash(d.name) === h) F.remove(base() + 'cadetten/' + d.name); });   // map van vóór 4.26 (met het nummer als naam)
+      w[h] = { at: w[h].at }; anders = true;
+    });
+    if (anders) setJ(WK, w);
+    return w;
+  }
+  /** Een dossier openen met de teamsleutel, of met de vorige (de cadet heeft de nieuwe nog niet bevestigd). */
+  function openDossier(o, t) {
+    return unseal(o, t.priv).catch(function (e) {
+      return (Array.isArray(t.oud) ? t.oud : []).reduce(function (pr, k) { return pr.catch(function () { return unseal(o, k); }); }, Promise.reject(e));
+    });
+  }
+  /** Read every cadet folder of the peloton. 4.41: één dossier dat niet lukt, houdt de andere niet meer tegen. */
   function pull() {
-    var t = team(); if (!t) return Promise.resolve({ n: 0, added: 0, warn: 0 });
-    var dirs = F.list(base() + 'cadetten').filter(function (d) { return d.dir; }), res = { n: 0, added: 0, warn: 0 };
+    var t = team(), res = { n: 0, added: 0, warn: 0, nieuwer: [], weg: 0 }; if (!t) return Promise.resolve(res);
+    var dirs = F.list(base() + 'cadetten').filter(function (d) { return d.dir; }), weg = wegOpruimen();
     return dirs.reduce(function (pr, d) {
       return pr.then(function () {
         var txt = busLees(base() + 'cadetten/' + d.name, 'dossier'); if (!txt) return;   // 4.35 (U16)
+        if (weg[d.name] || weg[psHash(d.name)]) { res.weg++; return; }
         var o; try { o = JSON.parse(txt); } catch (e) { return; }
         if (!o || o.type !== 'kma-sealed') return;
-        return unseal(o, t.priv).then(function (plain) {
-          var data = kmaLees(plain), key = data.deelKey; delete data.deelKey;
-          var ps = String(data.peoplesoft || d.name);
+        return openDossier(o, t).then(function (plain) {
+          var data;
+          try { data = leesStil(plain); } catch (e) {
+            var wie = cadets.find(function (x) { return cps(x) && (psHash(cps(x)) === d.name || psClean(cps(x)) === d.name); });
+            if (e.message === 'kma-te-nieuw') res.nieuwer.push(wie ? wie.name : 'een nieuwe cadet'); else res.warn++;
+            return;
+          }
+          var key = data.deelKey; delete data.deelKey;
+          var ps = normPs(data.peoplesoft || d.name), deelt = String(data.sharedAt || '');
           if (psClean(ps) !== d.name && psHash(ps) !== d.name) { res.warn++; return; }   // a dossier in someone else's folder
+          var nm = data.name || (typeof cvsName === 'function' && cvsName(data.answers)) || 'Cadet ' + ps;
           var c = cadets.find(function (x) { return cps(x) && String(cps(x)) === ps; });
+          if (!c && key) {   // 4.41: zelfde telefoon, ander nummer: de cadet heeft zijn Peoplesoft-nummer verbeterd
+            c = cadets.find(function (x) { return x.deelKey === key; });
+            if (c && deelt <= String((c.data || {}).sharedAt || '')) return;              // zijn oude map
+          }
+          if (!c) {          // 4.41: door de teamleider met de hand toegevoegd (zonder nummer), nu deelt de cadet zelf
+            var z = window.zoekCadet ? zoekCadet(nm, ps) : {}; if (z.cadet && z.aantal === 1 && !z.cadet.deelKey) c = z.cadet;
+          }
           if (!c) {
-            var nm = data.name || (typeof cvsName === 'function' && cvsName(data.answers)) || 'Cadet ' + ps;
             c = { id: Date.now() + Math.floor(Math.random() * 100000), name: nm, group: data.groep || 'ALFA', importDate: new Date().toLocaleDateString('nl-NL'),
               addedAt: new Date().toISOString(), data: data, feedback: {}, deelPs: ps, deelKey: key, receivedAt: new Date().toISOString() };
             cadets.push(c); res.added++; res.n++; return;
           }
-          if (c.deelKey && key && c.deelKey !== key) { c.deelWarn = 'Het dossier in de deelmap is met een andere cadetsleutel gemaakt dan eerder. Het is niet ingelezen; controleer bij de cadet of hij de app opnieuw heeft geïnstalleerd.'; res.warn++; return; }
-          c.deelPs = ps; if (key) c.deelKey = key; delete c.deelWarn;
-          if (String(data.sharedAt || '') > String((c.data || {}).sharedAt || '')) { silent(function () { updateCadetWithData(c.id, c.name, data); }); res.n++; }
+          if (c.deelKey && key && c.deelKey !== key) {   // 4.41: de teamleider kan de nieuwe telefoon accepteren (balk in het dossier)
+            c.deelWarn = 'Dit dossier komt van een andere telefoon dan eerder. Het is niet ingelezen; vraag de cadet of de app opnieuw is geïnstalleerd.'; c.deelNieuweSleutel = key; c.deelNieuweAt = deelt; res.warn++; return;
+          }
+          c.deelPs = ps; if (key) c.deelKey = key; delete c.deelWarn; delete c.deelNieuweSleutel; delete c.deelNieuweAt;
+          if (deelt > String((c.data || {}).sharedAt || '') || (c.data || {}).qrLite) { silent(function () { updateCadetWithData(c.id, c.name, data); }); res.n++; }
         }, function () { res.warn++; });
       });
     }, Promise.resolve()).then(function () { return res; });
   }
+  /** De cadet heeft een nieuwe telefoon of de app opnieuw geïnstalleerd: zijn nieuwe sleutel overnemen (na bevestigen). */
+  window.kmaDeelNieuweTelefoon = function (id) {
+    var c = cadets.find(function (x) { return x.id === id; }); if (!c || !c.deelNieuweSleutel) return Promise.resolve(false);
+    return kmaConfirm(c.name + ' deelt vanaf een andere telefoon of na opnieuw installeren (' + ago(c.deelNieuweAt) + ').\n\nVraag de cadet of dat klopt. Zo ja, dan wordt het nieuwe dossier ingelezen en gaat jouw feedback naar de nieuwe telefoon. Wat jij en je instructeurs over deze cadet schreven, blijft staan.', { ok: 'Klopt, inlezen', danger: false }).then(function (ok) {
+      if (!ok) return false;
+      c = cadets.find(function (x) { return x.id === id; }); if (!c || !c.deelNieuweSleutel) return false;
+      c.deelKey = c.deelNieuweSleutel; delete c.deelNieuweSleutel; delete c.deelNieuweAt; delete c.deelWarn;
+      var s = S2(), p = cps(c); if (s.written) delete s.written[p]; if (s.ontvC) delete s.ontvC[p]; save2(s);
+      saveCVS(); balk(c);
+      return window.kmaDeelSync(true).then(function () { return true; });
+    });
+  };
+  /** Balk boven het dossier zolang de app een dossier uit de deelmap niet inleest. */
+  function balk(c) {
+    var oud2 = document.getElementById('kma-deel-balk'); if (oud2) oud2.remove();
+    var doel = document.getElementById('det-content'); if (!c || !c.deelWarn || !doel) return;
+    doel.insertAdjacentHTML('beforebegin', '<div class="kma-new-banner" id="kma-deel-balk" role="status"><div><strong>Nieuw dossier wacht op jouw akkoord</strong><small>' + esc(c.deelWarn) + '</small></div>' +
+      (c.deelNieuweSleutel ? '<button type="button" class="kma-chip-btn" data-deel-telefoon="' + esc(c.id) + '">Nieuwe telefoon accepteren</button>' : '') + '</div>');
+  }
+  document.addEventListener('click', function (e) { var b = e.target.closest && e.target.closest('[data-deel-telefoon]'); if (b) window.kmaDeelNieuweTelefoon(Number(b.getAttribute('data-deel-telefoon'))); });
+  setTimeout(function () {   // na de andere modules, die openDetailView ook uitbreiden
+    var vorigOpen = window.openDetailView; if (typeof vorigOpen !== 'function') return;
+    window.openDetailView = function (id) { var r = vorigOpen.apply(this, arguments); try { balk(cadets.find(function (x) { return x.id === id; })); } catch (e) { /* geen dossier open */ } return r; };
+    try { openDetailView = window.openDetailView; } catch (e) { /* strikt */ }
+  }, 0);
   /** Teamleider: feedback to every cadet whose folder is known (only that cadet can read it). */
   function push() {
     if (role() !== 'teamleider' || !window.kmaBuildFeedback) return Promise.resolve(0);
-    var s = S2(), n = 0;
+    var s = S2(), n = 0, wr = Object.assign({}, s.written || {});
     return cadets.filter(function (c) { return c.deelKey && cps(c); }).reduce(function (pr, c) {
       return pr.then(function () {
-        var p = kmaBuildFeedback(c), cmp = Object.assign({}, p); delete cmp.date;
-        return sha(JSON.stringify(cmp)).then(function (h) {
-          if ((s.written || {})[cps(c)] === h) return;
-          p.date = new Date().toISOString();
+        var p = kmaBuildFeedback(c), voor = Object.assign({}, p); delete voor.date; voor = JSON.stringify(voor);
+        // 4.41: notities bij bijlagen zijn voor jezelf (bij los versturen staan ze ook uit); die gingen via de deelmap toch mee
+        var nota = !!(p.items && p.items.attachments); if (nota) { p.items = Object.assign({}, p.items); delete p.items.attachments; }
+        // 4.41: de ontvangst telt niet mee; anders kreeg de cadet na elk delen dezelfde feedback nog eens als "nieuw"
+        var cmp = Object.assign({}, p); delete cmp.date; delete cmp.receipt;
+        return Promise.all([sha(JSON.stringify(cmp)), sha(voor)]).then(function (hh) {
+          var h = hh[0]; if (wr[cps(c)] === h) return;
+          if (wr[cps(c)] === hh[1] && !nota) { wr[cps(c)] = h; return; }                    // omzetting van de rekenwijze vóór 4.41
+          p.date = new Date(Math.max(Date.now(), (Date.parse(c.feedbackSentAt || '') || 0) + 1)).toISOString();
           return encK(JSON.stringify(p), c.deelKey).then(function (txt) {
             if (busSchrijf(base() + psDir(cps(c)), 'feedback', txt)) {
               // 4.30: cadet nog op een oudere versie (map met nummer)? Dan daar ook, zodat hij zijn feedback krijgt
               if (F.list(base() + 'cadetten').some(function (x) { return x.dir && x.name === psClean(cps(c)); })) F.write(base() + psDirOud(cps(c)) + '/feedback.json', txt);
-              s.written = s.written || {}; s.written[cps(c)] = h; c.feedbackSentAt = p.date; n++;
-            }
+              wr[cps(c)] = h; c.feedbackSentAt = p.date; n++;
+            } else fouten.schrijf = true;
           });
         });
       });
-    }, Promise.resolve()).then(function () { save2(s); return ontvangstNaarCadetten().then(function () { return n; }); });
+    }, Promise.resolve()).then(function () { var s2 = S2(); s2.written = wr; save2(s2); return ontvangstNaarCadetten().then(function () { return n; }); });
   }
   /* 4.33 (punt 5): ontvangstbevestiging naar de cadet: welk dossier de teamleider heeft binnengehaald en of hij het heeft
      geopend. In een eigen bestand (ontvangst.json), versleuteld met de sleutel van die ene cadet. */
@@ -730,19 +889,35 @@
   }
 
   /* ---------------- Notes and feedback of teamleider and instructors ---------------- */
+  var fouten = {};   // van de lopende ronde: { schrijf: true, nieuwer: true }
   function staffList() { var x = getJ(SK, null); return x && Array.isArray(x.list) ? x.list : []; }
   function saveStaff(l) { setJ(SK, { list: l }); }
+  /** OER 3.7.3c: gaan afspraken uit een gespreksverslag naar de instructeurs, dan krijgt de cadet daar een melding van (bij de
+      volgende feedback). 4.41: gold al voor "Delen met een collega", nu ook voor de deelmap. */
+  function afsprakenMelden(list) {
+    if (!staffList().length) return;
+    var anders = false;
+    list.forEach(function (c) {
+      var g = (Array.isArray(c.gesprekken) ? c.gesprekken : []).filter(function (x) { return x && (x.afspraken || []).length; });
+      var k = g.map(function (x) { return x.id + ':' + x.afspraken.length; }).join(',');
+      if (!k || c.deelAfspraken === k) return;
+      c.deelAfspraken = k; if (!Array.isArray(c.afsprakenGedeeld)) c.afsprakenGedeeld = [];
+      c.afsprakenGedeeld.push({ at: new Date().toISOString(), by: me() }); anders = true;
+    });
+    if (anders) saveCVS();
+  }
   /** Everyone (teamleider and instructors) writes his own DTF notes and feedback to staf/<id>.json. */
   function pushStaff() {
     var sk = staffKey(); if (!sk || !window.kmaColleaguePackage) return Promise.resolve(false);
     var list = cadets.filter(function (c) { return cps(c); });
     var p = kmaColleaguePackage(list, { notes: true, feedback: true, plans: true });
     p.staffId = myId(); p.peloton = peloton();
+    if (role() === 'teamleider') { p.staf = staffList().map(function (x) { return x.id; }); afsprakenMelden(list); }   // 4.41: wie er nu in het team zit
     var cmp = Object.assign({}, p); delete cmp.at;
     return sha(JSON.stringify(cmp)).then(function (h) {
       if (S2().staffHash === h) return false;
       return encK(JSON.stringify(p), sk).then(function (txt) {
-        if (!busSchrijf(base() + 'staf', myId(), txt)) { if (role() !== 'teamleider') toast('Je notities konden niet in de deelmap worden gezet. Controleer de deelmap (⋮ → Deelmap).', 'error'); return false; }
+        if (!busSchrijf(base() + 'staf', myId(), txt)) { fouten.schrijf = true; if (role() !== 'teamleider') toast('Je notities konden niet in de deelmap worden gezet. Controleer de deelmap (⋮ → Deelmap).', 'error'); return false; }
         opruimen(base() + 'staf', [myId() + '.json']);
         var s = S2(); s.staffHash = h; s.staffAt = p.at || new Date().toISOString(); save2(s); return true;
       });
@@ -763,28 +938,37 @@
   function pullStaff() {
     var sk = staffKey(); if (!sk || !window.kmaImportColleague) return Promise.resolve(0);
     var files = busNamen(base() + 'staf').map(function (id) { return { id: id }; });   // 4.35 (U16): vaste bestanden en busbestanden
-    var seen = S2().staffSeen || {}, fout = S2().staffFout || {}, n = 0, tl = role() === 'teamleider', staff = staffList();
+    var seen = S2().staffSeen || {}, fout = S2().staffFout || {}, n = 0, tl = role() === 'teamleider', staff = staffList(), actief = S2().staf;
+    // 4.41: staat een cadet uit het bestand nog niet in je lijst, dan het bestand opnieuw lezen zodra de lijst verandert
+    var lijst = '|' + cadets.map(function (c) { return cps(c) || nmKey(c.name); }).sort().join(',').split('').reduce(function (h, ch) { return Math.imul(h ^ ch.charCodeAt(0), 16777619) >>> 0; }, 2166136261).toString(36);
     return files.reduce(function (pr, f) {
       return pr.then(function () {
         var id = f.id;
         if (id === myId()) return;
         var who = staff.find(function (x) { return x.id === id; });
         if (tl && !who) return;   // not (or no longer) in the team
+        if (!tl && Array.isArray(actief) && id !== S2().tlId && actief.indexOf(id) < 0) return;   // 4.41: de teamleider heeft deze instructeur verwijderd
         var txt = busLees(base() + 'staf', id); if (!txt) return;
         return sha(txt).then(function (h) {
-          if (seen[id] === h) return;
+          if (seen[id] === h || seen[id] === h + lijst) return;
           var o; try { o = JSON.parse(txt); } catch (e) { return; }
           if (!o || o.type !== 'kma-enc-cadet') return;
           return decK(o, sk).then(function (plain) {
-            var d = kmaLees(plain);
+            var d; try { d = leesStil(plain); } catch (e) { if (e.message === 'kma-te-nieuw') fouten.nieuwer = true; return; }
             if (!d || d.type !== 'kma-cvs-share' || (d.staffId && d.staffId !== id)) return;
+            if (!tl && Array.isArray(d.staf) && d.from && d.from.role === 'teamleider') { var sa = S2(); sa.staf = d.staf.filter(function (x) { return typeof x === 'string'; }); sa.tlId = id; save2(sa); actief = sa.staf; }
             if (who) {
-              d.from = Object.assign({}, d.from || {}, { name: (who.rank ? who.rank + ' ' : '') + who.name, role: who.role }); who.seen = d.at || new Date().toISOString();
+              d.from = Object.assign({}, d.from || {}, { eigenNaam: (d.from && d.from.name) || '', name: (who.rank ? who.rank + ' ' : '') + who.name, role: who.role }); who.seen = d.at || new Date().toISOString();
               if (who.role === 'junior') (d.cadets || []).forEach(function (e) { delete e.feedback; delete e.reflFeedback; delete e.plans; });   // a junior only logs DTF notes
               else (d.cadets || []).forEach(function (e) { delete e.plans; });
             }
             // only cadets of this peloton that are already known here; no empty dossiers
-            d.cadets = (d.cadets || []).filter(function (e) { var q = e && normPs(e.peoplesoft); return e && cadets.some(function (c) { return q ? cps(c) === q : nmKey(c.name) === nmKey(e.name) && !!e.name; }); })
+            var bij = (d.cadets || []).filter(function (e) { return e && typeof e === 'object' && e.name; }), over = 0;
+            d.cadets = bij.filter(function (e) {
+              var z = zoekCadet(e.name, e.peoplesoft), ja = !!z.cadet && z.aantal === 1;
+              if (!ja && ((e.notes || []).length || Object.keys(e.feedback || {}).length || Object.keys(e.reflFeedback || {}).length)) over++;
+              return ja;
+            })
               .map(function (e) { var x = Object.assign({}, e); delete x.data; return x; });
             if (d.cadets.length) {
               var tq = window.kmaToast; window.kmaToast = function () {};
@@ -793,7 +977,7 @@
               // 4.31 (punt 3): nieuwe DTF-notities van instructeurs bewaren tot de teamleider ze heeft gezien (per schrijver)
               if (voor) nieuwBij(voor, d.from && d.from.name || 'Instructeur');
             }
-            seen[id] = h; n++; if (fout[id]) delete fout[id];
+            seen[id] = over ? h + lijst : h; n++; if (fout[id]) delete fout[id];
             if (tl && who) { var so = S2(); so.ontv = so.ontv || {}; so.ontv[id] = d.at || new Date().toISOString(); save2(so); }
           }, function () { fout[id] = new Date().toISOString(); });   // 4.32.1: niet te openen (andere teamsleutel): laten zien bij Peloton en team
         });
@@ -850,17 +1034,20 @@
       var p = findMyPeloton();
       if (p) { var s0 = S2(); if ((s0.niveau || '') !== p.nv) { s0.niveau = p.nv; s0.staffSeen = {}; save2(s0); } if (p.pel && p.pel !== peloton()) setJ(PK, { name: p.pel, at: new Date().toISOString() }); }
       else {   // 4.31: het peloton staat niet (meer) in de gekozen map, bijv. na hernoemen terwijl de map van het peloton zelf gekozen is
-        var s1 = S2(); s1.err = 'In de map "' + F.name() + '" staat je peloton niet (meer). Tik in Deelmap op Ontkoppelen en kies de hoofdmap van je teamleider opnieuw (de map waarin "pelotons" staat).'; save2(s1);
+        var s1 = S2(); s1.err = 'In de map "' + F.name() + '" staat je peloton niet (meer). Tik in Deelmap op Ontkoppelen en kies de hoofdmap van je teamleider opnieuw (de map waarin "pelotons" staat). Heeft je teamleider een nieuwe teamsleutel gemaakt? Vraag dan om een nieuwe code (Peloton en team).'; save2(s1);
         if (manual) toast(s1.err, 'error');
         return Promise.resolve(null);
       }
     }
-    busy = true;
-    return publish().then(pull).then(function (r) {
+    busy = true; fouten = {};
+    return publish().then(function (ok) { if (ok === false && role() === 'teamleider' && window.KMAX) fouten.schrijf = true; return pull(); }).then(function (r) {
       return pullStaff().then(function (st) {
         return push().then(function (w) {
           return pushStaff().then(function (sw) { return ontvangstNaarStaf().then(ontvangstLezen).then(function () { return sw; }); }).then(function (sw) {
-            var s = S2(); s.lastSync = new Date().toISOString(); s.err = ''; save2(s);
+            var s = S2(); s.lastSync = new Date().toISOString(); s.weg = r.weg;
+            s.err = [fouten.schrijf ? SCHRIJFFOUT : '', r.nieuwer.length ? 'Niet ingelezen, want gemaakt met een nieuwere versie: het dossier van ' + r.nieuwer.join(', ') + '. Werk het CadetVolgSysteem bij.' : '',
+              fouten.nieuwer ? 'Een bestand van een collega is gemaakt met een nieuwere versie. Werk het CadetVolgSysteem bij.' : ''].filter(Boolean).join(' ');
+            save2(s); if (manual && s.err) setTimeout(function () { toast(s.err, 'error'); }, 50);
             if (oud(s.opruimAt, 1)) { try { cvsOpruimen(); } catch (e) { /* map niet bereikbaar */ } }
             if (r.n || r.added || w || st) { saveCVS(); try { renderCadets(); } catch (e) {} }
             if (manual || r.added || r.n || st) toast('Deelmap: ' + r.n + ' dossier' + (r.n === 1 ? '' : 's') + ' bijgewerkt' + (r.added ? ' (' + r.added + ' nieuw)' : '') +
@@ -910,7 +1097,14 @@
     var fout = Object.keys(s.staffFout || {}).length; info.stafNietTeOpenen = fout;
     if (fout) add('C-staf-fout', fout + (fout === 1 ? ' bestand van een collega' : " bestanden van collega's") + ' niet te openen', tl ? 'Tik bij Peloton en team bij die instructeur op Nieuwe code en laat hem de nieuwe code gebruiken.' : 'Gebruik een nieuwe uitnodiging van je teamleider.');
     var warn = cadets.filter(function (c) { return c.deelWarn; }).length; info.dossierWaarschuwing = warn;
-    if (warn) add('C-dossier-warn', warn + ' dossier' + (warn === 1 ? '' : 's') + ' niet ingelezen', 'Open het dossier: daar staat wat er aan de hand is (meestal heeft de cadet de app opnieuw geïnstalleerd).');
+    if (warn) add('C-dossier-warn', warn + ' dossier' + (warn === 1 ? '' : 's') + ' niet ingelezen', 'Open het dossier: daar staat wat er aan de hand is (meestal heeft de cadet de app opnieuw geïnstalleerd). Klopt dat, tik daar dan op Nieuwe telefoon accepteren.');
+    var zonder = cadets.filter(function (c) { return !cps(c); }).length; info.zonderNummer = zonder;
+    if (zonder) add('C-geen-nummer', zonder + ' cadet' + (zonder === 1 ? '' : 'ten') + ' zonder Peoplesoft-nummer', 'Notities en feedback van deze cadet' + (zonder === 1 ? '' : 'ten') + ' gaan niet via de deelmap. Dat gaat vanzelf goed zodra de cadet zijn dossier deelt (met zijn nummer in Profiel).', 'let');
+    if (s.weg) add('C-verwijderd', s.weg + ' verwijderde cadet' + (s.weg === 1 ? ' deelt' : 'ten delen') + ' nog', 'Je hebt ' + (s.weg === 1 ? 'deze cadet' : 'deze cadetten') + ' verwijderd; de app leest ' + (s.weg === 1 ? 'het dossier' : 'de dossiers') + ' niet meer in. Per ongeluk verwijderd? Kies Deelmap → Verwijderde cadetten.', 'let');
+    if (tl) {
+      var vreemd = busNamen(base() + 'staf').filter(function (id) { return id !== myId() && !staffList().some(function (x) { return x.id === id; }); }).length; info.stafOnbekend = vreemd;
+      if (vreemd) add('C-staf-onbekend', vreemd + ' bestand' + (vreemd === 1 ? '' : 'en') + ' van iemand buiten je team', 'Iemand schrijft notities in de map maar staat niet bij je instructeurs (bijv. na Teamsleutel als bestand). Voeg die persoon toe bij Peloton en team; dan komen de notities binnen.', 'let');
+    }
     if (tl && s.anderToestel && !oud(s.anderToestel, 72)) add('C-twee-toestellen', 'Twee telefoons gebruiken jouw teamsleutel', 'Ontkoppel de deelmap op de telefoon die je niet meer gebruikt (⋮ → Deelmap → Ontkoppelen). Anders overschrijven ze elkaars bestanden.');
     if (s.err) add('C-fout', 'Laatste keer bijwerken mislukt', s.err);
     if (oud(s.lastSync, 24)) add('C-oud', 'Lang niet bijgewerkt', 'De app werkt bij als je hem opent. Is de map bereikbaar? Zet de map in OneDrive op "Altijd behouden op dit apparaat".', 'let');
@@ -921,7 +1115,7 @@
   }
   window.kmaDeelControle = function () { var u = cvsControle(); controleSheet('CadetVolgSysteem', u, window.kmaDeelControle); return Promise.resolve(u); };
   /** Removes a cadet's folder (bewaartermijn, or the dossier was deleted by the teamleider). */
-  window.kmaDeelRemove = function (c) { var p = cps(c); if (p && F.ok() && S2().on && role() === 'teamleider') { F.remove(base() + psDir(p)); F.remove(base() + psDirOud(p)); } };
+  window.kmaDeelRemove = function (c) { var p = cps(c); wegMap(c, false); if (p && F.ok() && S2().on && role() === 'teamleider') { F.remove(base() + psDir(p)); F.remove(base() + psDirOud(p)); } };
   window.kmaDeelStatus = function () { var s = S2(); return { on: !!s.on && F.ok(), name: F.name(), last: s.lastSync || '', bij: bijgewerkt(s.lastSync), key: !!team(), peloton: peloton(), ontvangst: stafOntvangstTekst() }; };
 
   /* Team key to colleagues: a file protected with a password the teamleider chooses (still possible; the invitation is easier). */
@@ -932,7 +1126,7 @@
     if (pw == null) return;
     if (String(pw).replace(/[^A-Za-z0-9]/g, '').length < 12) { alert('Het wachtwoord moet minstens 12 letters of cijfers hebben. De teamsleutel geeft toegang tot alle dossiers, dus kies een lang wachtwoord.'); return; }
     var body = JSON.stringify({ type: 'kma-teamkey', v: 1, key: team(), from: me(), peloton: peloton() });
-    KMAX.encrypt(body, pw, { kind: 'teamsleutel' }).then(function (txt) { kmaShareFile('KMA_Teamsleutel_' + new Date().toISOString().slice(0, 10) + '.json', txt); });
+    KMAX.encrypt(body, pw, { kind: 'teamsleutel' }).then(function (txt) { kmaShareFile('KMA_Teamsleutel_' + kmaDag() + '.json', txt); });
   }
 
   /* ---------------- Instructors: invite and accept ---------------- */
@@ -1123,7 +1317,7 @@
       var id = rowEl.getAttribute('data-sid'), x = staffList().find(function (y) { return y.id === id; }); if (!x) return;
       if (b.getAttribute('data-s') === 'again') { ov.remove(); addStaffDialog(x); return; }
       if (b.getAttribute('data-s') === 'del') {
-        kmaConfirm((x.rank ? x.rank + ' ' : '') + x.name + ' verwijderen uit je peloton?\n\nNieuwe notities en feedback van deze instructeur komen dan niet meer binnen. Wat al binnen is, blijft staan.\n\nDe instructeur heeft de teamsleutel nog. Wil je dat hij of zij ook nieuwe dossiers niet meer kan lezen, ontkoppel dan de deelmap en maak een nieuwe teamsleutel; cadetten en instructeurs moeten dan opnieuw koppelen.', { ok: 'Verwijderen', danger: true }).then(function (ok) { if (!ok) return;
+        kmaConfirm((x.rank ? x.rank + ' ' : '') + x.name + ' verwijderen uit je peloton?\n\nNieuwe notities en feedback van deze instructeur komen dan niet meer binnen. Wat al binnen is, blijft staan.\n\nDe instructeur heeft de teamsleutel nog. Wil je dat hij of zij ook nieuwe dossiers niet meer kan lezen, kies dan daarna in Deelmap voor Nieuwe teamsleutel en haal de instructeur uit de gedeelde map in OneDrive of SharePoint.', { ok: 'Verwijderen', danger: true }).then(function (ok) { if (!ok) return;
         saveStaff(staffList().filter(function (y) { return y.id !== id; }));
         if (F.ok()) { F.remove(base() + 'uitnodigingen/' + id + '.json'); F.remove(base() + 'staf/' + id + '.json'); busLijst(base() + 'staf').filter(function (x) { return x.naam === id; }).forEach(function (x) { F.remove(base() + 'staf/bus/' + x.file); }); }
         ov.remove(); window.kmaPelotonDialog();
@@ -1156,6 +1350,41 @@
       });
     };
   }
+  /** 4.41: een nieuwe teamsleutel, bijvoorbeeld nadat een instructeur het team verliet of een telefoon kwijt is. De oude sleutel
+      blijft bewaard om dossiers te openen van cadetten die de nieuwe nog niet hebben bevestigd. */
+  function nieuweTeamsleutel() {
+    var t = team(); if (!t) return Promise.resolve(false);
+    return kmaConfirm('Een nieuwe teamsleutel maken?\n\nDoe dit als een instructeur je team heeft verlaten of als een telefoon met de teamsleutel kwijt is. Wie de oude sleutel heeft, kan nieuwe dossiers dan niet meer lezen.\n\nDaarna:\n• elke cadet krijgt één keer de vraag of de nieuwe sleutel klopt (het controlegetal staat in Deelmap);\n• elke instructeur krijgt een nieuwe code (Peloton en team → Nieuwe code).\n\nWat al binnen is, blijft staan. Haal ook iemand die weg is uit de gedeelde map in OneDrive of SharePoint.', { ok: 'Nieuwe sleutel maken', danger: true }).then(function (ok) {
+      if (!ok) return false;
+      return makeTeamKey().then(function (n) {
+        n.oud = [t.priv].concat(Array.isArray(t.oud) ? t.oud : []).slice(0, 5); setJ(TK, n);
+        var s = S2(); s.written = {}; s.ontvC = {}; s.ontvH = {}; s.staffHash = ''; s.staffSeen = {}; s.staffFout = {}; save2(s);
+        toast('Nieuwe teamsleutel gemaakt. Geef je instructeurs een nieuwe code.');
+        return window.kmaDeelSync(false).then(function () { window.kmaPelotonDialog(); return true; });
+      });
+    });
+  }
+  window.kmaDeelNieuweTeamsleutel = nieuweTeamsleutel;
+  /** 4.41: welke verwijderde cadetten delen nog? De naam komt uit hun dossier in de map en wordt nergens bewaard. */
+  function verwijderdeSheet() {
+    var w = wegLijst(), t = team(), rijen = [];
+    return F.list(base() + 'cadetten').filter(function (d) { return d.dir && (w[d.name] || w[psHash(d.name)]); }).reduce(function (pr, d) {
+      return pr.then(function () {
+        var txt = busLees(base() + 'cadetten/' + d.name, 'dossier'); if (!txt || !t) return;
+        return openDossier(JSON.parse(txt), t).then(function (p) { var x = leesStil(p); rijen.push({ h: w[d.name] ? d.name : psHash(d.name), naam: x.name || 'Cadet', at: x.sharedAt }); }).catch(function () { rijen.push({ h: w[d.name] ? d.name : psHash(d.name), naam: 'Niet te openen', at: '' }); });
+      });
+    }, Promise.resolve()).then(function () {
+      var body = '<p class="muted">Deze cadetten heb je verwijderd, maar hun app deelt nog. Hun dossier wordt niet ingelezen. Hoort een cadet niet meer bij je peloton, vraag dan om de deelmap in het Reflectieboekje te ontkoppelen.</p>' +
+        (rijen.length ? rijen.map(function (r) { return '<div class="kma-deel-row"><span>' + esc(r.naam) + (r.at ? ' · ' + esc(ago(r.at)) : '') + '</span><button type="button" class="kma-chip-btn" data-weer="' + esc(r.h) + '">Weer toelaten</button></div>'; }).join('') : '<p>Er delen geen verwijderde cadetten meer.</p>') +
+        '<div class="kma-row-btns"><button type="button" class="kma-icon-btn" data-x="close">Sluiten</button></div>';
+      sheet('Verwijderde cadetten', body, function (e, ov) {
+        var b = e.target.closest('[data-weer]'); if (!b) return;
+        var w2 = wegLijst(); delete w2[b.getAttribute('data-weer')]; setJ(WK, w2);
+        ov.remove(); window.kmaDeelSync(true);
+      });
+    });
+  }
+  window.kmaDeelVerwijderde = verwijderdeSheet;
   window.kmaDeelDialog = function () {
     var s = S2(), on = !!s.on && F.ok(), t = team(), tl = role() === 'teamleider';
     var codes = window.KMAX ? ['ALFA', 'BRAVO', 'CHARLIE', 'DELTA'].filter(function (g) { return KMAX.codeForGroup(g); }) : [];
@@ -1169,9 +1398,13 @@
       '<div class="kma-row-btns kma-deel-btns">' +
       (on ? '<button type="button" class="kma-icon-btn" data-d="off">Ontkoppelen</button><button type="button" class="kma-icon-btn is-primary" data-d="check">Deelmap controleren</button>' : '<button type="button" class="kma-icon-btn is-primary" data-d="pick">Map kiezen</button><button type="button" class="kma-icon-btn" data-d="check">Deelmap controleren</button>') + '</div>' +
       (on ? '<div class="kma-row-btns kma-deel-btns"><button type="button" class="kma-chip-btn" data-d="sync">Nu bijwerken</button></div>' : '') +
-      '<div class="kma-row-btns kma-deel-btns">' + (tl ? '<button type="button" class="kma-chip-btn" data-d="team">Peloton en instructeurs</button>' + (t ? '<button type="button" class="kma-chip-btn" data-d="sharekey">Teamsleutel als bestand</button>' : '') :
-        (t ? '' : '<button type="button" class="kma-chip-btn" data-d="invite">Uitnodiging gebruiken</button>') + '<button type="button" class="kma-chip-btn" data-d="readkey">Teamsleutel inlezen</button>') + '</div>';
+      (t ? row('Controlegetal', '<span id="kma-deel-vinger">…</span>') : '') +
+      '<div class="kma-row-btns kma-deel-btns">' + (tl ? '<button type="button" class="kma-chip-btn" data-d="team">Peloton en instructeurs</button>' + (t ? '<button type="button" class="kma-chip-btn" data-d="sharekey">Teamsleutel als bestand</button>' : '') + (t && on ? '<button type="button" class="kma-chip-btn" data-d="nieuwekey">Nieuwe teamsleutel</button>' : '') :
+        (t ? '' : '<button type="button" class="kma-chip-btn" data-d="invite">Uitnodiging gebruiken</button>') + '<button type="button" class="kma-chip-btn" data-d="readkey">Teamsleutel inlezen</button>') + (on && s.weg ? '<button type="button" class="kma-chip-btn" data-d="weg">Verwijderde cadetten (' + s.weg + ')</button>' : '') + '</div>';
+    setTimeout(function () { var v = document.getElementById('kma-deel-vinger'); if (v && t) vinger(t.pub).then(function (x) { v.textContent = x; }); }, 0);
     sheet('Deelmap', body, function (e, ov) {
+      if (e.target.closest('[data-d="weg"]')) { ov.remove(); verwijderdeSheet(); return; }
+      if (e.target.closest('[data-d="nieuwekey"]')) { ov.remove(); nieuweTeamsleutel(); return; }
       if (e.target.closest('[data-d="pick"]')) {
         if (tl && !peloton()) { ov.remove(); toast('Vul eerst de naam van je peloton in', 'error'); window.kmaPelotonDialog(); return; }
         ov.remove();
@@ -1206,12 +1439,20 @@
   };
   window.kmaStaffList = staffList;
   /* 4.33 (punt 6): wat in een beveiligde back-up van het CVS meegaat, en het terugzetten daarvan */
+  var DW = 'kma-cvs-dtf-gewist';
   window.kmaDeelBackup = function () {
-    var t = team(); if (!t) return null;
+    // 4.41: ook wat de teamleider wiste (DTF-notities, cadetten); anders kwam dat na terugzetten op een nieuwe telefoon weer terug
+    var gewist = getJ(DW, {}), weg = wegLijst(), t = team();
+    if (!t) return Object.keys(gewist).length || Object.keys(weg).length ? { gewist: gewist, weg: weg, rol: role() } : null;
     var g = null; try { g = JSON.parse(st().getItem('kma-cvs-groupcodes') || 'null'); } catch (e) { g = null; }
-    return { team: t, staff: staffList(), me: getJ(MK, null), peloton: getJ(PK, null), groepscodes: g, rol: role() };
+    return { team: t, staff: staffList(), me: getJ(MK, null), peloton: getJ(PK, null), groepscodes: g, rol: role(), gewist: gewist, weg: weg };
   };
+  /** 4.41: na het samenvoegen of vervangen van de lijst: alles uit de deelmap nog eens langs de nieuwe lijst leggen. */
+  window.kmaDeelOpnieuw = function () { var s = S2(); s.staffSeen = {}; s.staffHash = ''; save2(s); setTimeout(function () { window.kmaDeelSync(false); }, 300); };
   window.kmaDeelHerstel = function (d) {
+    if (d && role() === 'teamleider' && (!d.rol || d.rol === 'teamleider')) [[DW, d.gewist], [WK, d.weg]].forEach(function (x) { if (x[1] && typeof x[1] === 'object' && Object.keys(x[1]).length) setJ(x[0], Object.assign({}, x[1], getJ(x[0], {}))); });
+    window.kmaDeelOpnieuw();
+    if (d && !d.team && (d.gewist || d.weg)) return true;
     if (!d || !d.team || !d.team.pub || !d.team.priv) return false;
     /* 4.34.1: teamgegevens alleen terugzetten op een toestel met de rol teamleider. Een instructeur die de back-up van zijn
        teamleider inleest (bijv. als "database van een collega"), krijgt alleen de dossiers; anders zou zijn telefoon zich als

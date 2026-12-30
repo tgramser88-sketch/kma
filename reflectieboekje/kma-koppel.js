@@ -12,10 +12,10 @@
   var PREFIX = 'KMAT1:';
   // 4.13.0: de QR-code is een link. De gewone camera van de telefoon opent dan de koppelpagina; de gegevens staan
   // na het #-teken en gaan dus niet naar de website. Oude QR-codes (KMAT1:{json}) blijven werken.
-  var LINK = 'https://tgramser88-sketch.github.io/kma/koppel.html#';
+  // Het adres van de website komt uit adressen.txt (4.41.0; de bouw zet het in kma-versie.js). Een link van een ander adres blijft werken.
+  function link() { return (window.KMA_SITE || '') + 'koppel.html#'; }
   function b64u(t) { var u = new TextEncoder().encode(t), s = ''; for (var i = 0; i < u.length; i++) s += String.fromCharCode(u[i]); return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); }
   function unb64u(t) { var s = atob(String(t).replace(/-/g, '+').replace(/_/g, '/')), u = new Uint8Array(s.length); for (var i = 0; i < s.length; i++) u[i] = s.charCodeAt(i); return new TextDecoder().decode(u); }
-  var CVS = typeof cadets !== 'undefined' && /volgsysteem/i.test(location.pathname);
   var st = function () { return window.kmaStore || window.localStorage; };
   function getJ(k, d) { try { var v = JSON.parse(st().getItem(k)); return v && typeof v === 'object' ? v : d; } catch (e) { return d; } }
   function setJ(k, v) { try { st().setItem(k, JSON.stringify(v)); } catch (e) {} }
@@ -32,7 +32,7 @@
     return PREFIX + JSON.stringify(p).replace(/[\u007f-\uffff]/g, function (ch) { return '\\u' + ('000' + ch.charCodeAt(0).toString(16)).slice(-4); });
   }
   /** De link voor de QR-code en voor "Deel link". */
-  function encodeLink(o) { var raw = encode(o); return LINK + PREFIX + b64u(raw.slice(PREFIX.length)); }
+  function encodeLink(o) { var raw = encode(o); return link() + PREFIX + b64u(raw.slice(PREFIX.length)); }
   /** Haalt de KMAT1-tekst uit een link (https://…/koppel.html#…, kmaapp://koppel#…, #koppel=…) of laat de tekst staan. */
   function fromLink(text) {
     var t = String(text || '').trim(), i = t.indexOf('#');
@@ -66,6 +66,52 @@
     });
     return ov;
   }
+  /* 4.41: één bewaker voor alle QR-scanners (deze, medecadetten, uitnodiging en het CadetVolgSysteem).
+     html5-qrcode kan alleen stoppen als de camera al draait. Wie het venster sloot terwijl de camera nog startte (of terwijl
+     het toestel om toestemming vroeg), hield daarna een camera die aan bleef staan. Nu gaat hij dan alsnog uit, ook als het
+     venster op een andere manier verdwijnt. stop() mag altijd en geeft nooit een fout. */
+  function niets() {}
+  function sporenUit(v) { var st = v && v.srcObject; if (st && st.getTracks) st.getTracks().forEach(function (t) { t.stop(); }); }
+  var cameras = [];
+  if (window.Html5Qrcode && Html5Qrcode.prototype.stop && !Html5Qrcode.prototype.__kmaSafe) {
+    var HP = Html5Qrcode.prototype, start0 = HP.start, stop0 = HP.stop;
+    HP.__kmaSafe = true;
+    HP.start = function () {
+      var s = /** @type {any} */ (this), a = arguments, el = document.getElementById(s.elementId);
+      s.kmaUit = false; s.kmaVideo = null;
+      if (cameras.indexOf(s) < 0) cameras.push(s);
+      if (el) el.append = function (/** @type {any} */ v) {
+        if (v && v.tagName === 'VIDEO') {
+          var play0 = v.play; s.kmaVideo = v;
+          v.play = function () {
+            if (s.kmaUit) { sporenUit(v); return Promise.resolve(); }
+            var p = play0.apply(v, arguments); if (p && p.catch) p.catch(niets);
+            return p;
+          };
+        }
+        return Element.prototype.append.apply(el, arguments);
+      };
+      clearInterval(s.kmaWaak);
+      s.kmaWaak = setInterval(function () { if (el && !document.contains(el)) s.stop(); }, 1000);
+      return new Promise(function (goed, fout) {
+        s.kmaLos = goed;
+        start0.apply(s, a).then(function (r) { if (s.kmaUit || document.visibilityState === 'hidden') s.stop(); goed(r); },
+          function (e) { if (s.kmaUit) { goed(null); return; } clearInterval(s.kmaWaak); cameras = cameras.filter(function (c) { return c !== s; }); fout(e); });
+      });
+    };
+    HP.stop = function () {
+      var s = /** @type {any} */ (this), r;
+      s.kmaUit = true; clearInterval(s.kmaWaak);
+      cameras = cameras.filter(function (c) { return c !== s; });
+      try { r = Promise.resolve(stop0.apply(s, arguments)); } catch (e) { r = Promise.resolve(); }   // nog niet gestart: de bibliotheek gooit een fout
+      return r.catch(niets).then(function () { sporenUit(s.kmaVideo); if (s.kmaLos) s.kmaLos(null); });
+    };
+  }
+  /** App naar de achtergrond: draaiende camera's uit. Een camera die nog om toestemming vraagt, laten we met rust (op de
+      iPhone telt die vraag zelf al als "achtergrond"); die gaat na het starten uit als de app dan niet in beeld is. */
+  window.kmaCameraUit = function () { cameras.slice().forEach(function (s) { if (s.isScanning) s.stop(); }); };
+  if (!window.kmaStopCamera) window.kmaStopCamera = window.kmaCameraUit;
+
   var scanner = null;
   function stopScan() { var s = scanner; scanner = null; if (s) { try { s.stop().catch(function () {}).then(function () { try { s.clear(); } catch (x) {} }); } catch (e) {} } }
   function close(ov) { stopScan(); if (ov && ov.parentNode) ov.remove(); }
@@ -231,7 +277,7 @@
     });
   }
 
-  window.KMAKoppel = { encode: encode, encodeLink: encodeLink, decode: decode, showQr: showQr, scanDialog: scanDialog, info: info, accept: accept, apply: apply, fromLink: fromLinkDialog, LINK: LINK };
+  window.KMAKoppel = { encode: encode, encodeLink: encodeLink, decode: decode, showQr: showQr, scanDialog: scanDialog, info: info, accept: accept, apply: apply, fromLink: fromLinkDialog, link: link };
   // Web-app geopend via een koppellink (…/reflectieboekje/index.html#koppel=…)
   if (typeof cadets === 'undefined' && /^#koppel=/.test(location.hash)) {
     var h = location.hash;

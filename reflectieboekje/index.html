@@ -338,6 +338,7 @@
     <script src="qrcode.min.js"></script>
       <link rel="stylesheet" href="kma-ui.css" />
     <link rel="stylesheet" href="kma-chapters.css" />
+    <link rel="stylesheet" href="kma-vormgeving.css" />
   </head>
   <body>
     <!-- PIN Verification Lock Screen -->
@@ -1459,7 +1460,7 @@
       } catch (e) { console.error(e); }
 
       function escapeHtml(str) {
-        if (typeof str !== 'string') return str || '';
+        if (typeof str !== 'string') { if (!str) return ''; str = String(str); }   // 4.41: ook een lijst of object uit een bestand wordt platte tekst
         return str.replace(/&/g, "&amp;")
                   .replace(/</g, "&lt;")
                   .replace(/>/g, "&gt;")
@@ -2612,7 +2613,7 @@
           } else if (s.widget === 'korthagen-multi') {
             casesKorthagen.forEach(c => {
               ['actie', 'terugblik', 'bewustwording', 'alternatieven', 'uitproberen'].forEach(f => {
-                totalQuestions++; if (c[f] && c[f].trim().length > 0) answeredQuestions++;
+                totalQuestions++; if (c[f] && String(c[f]).trim().length > 0) answeredQuestions++;
               });
             });
           } else if (s.widget === 'dtf-logbook') { totalQuestions += 1; if (dtfItems.length > 0) answeredQuestions += 1; }
@@ -2675,6 +2676,7 @@
       function renderStep() {
         const step = (typeof steps !== 'undefined' && steps && typeof currentStepIndex !== 'undefined' && currentStepIndex >= 0 && currentStepIndex < steps.length) ? steps[currentStepIndex] : null;
         if (!step) return;
+        document.body.classList.toggle('kma-in-hoofdstuk', currentStepIndex > 0);   // 4.41: in een hoofdstuk geen welkomstbeeld, meteen de inhoud
 
         const titleElem = document.getElementById('step-title');
         const descElem = document.getElementById('step-desc');
@@ -2735,7 +2737,7 @@
       }
 
       function clearData() {
-        kmaConfirm("Weet je zeker dat je alle ingevulde antwoorden en gegevens wilt wissen?", { ok: 'Alles wissen', danger: true }).then((ok) => { if (!ok) return;
+        kmaConfirm("Weet je zeker dat je alle ingevulde antwoorden en gegevens wilt wissen?\n\nWil je iets bewaren, maak dan eerst een back-up (⋮ → Back-up maken). Wat je al met je teamleider deelde, blijft bij je teamleider staan.", { ok: 'Alles wissen', danger: true }).then((ok) => { if (!ok) return;
           answers = {};
           hexacoScores = { 'Integriteit (H)': 50, 'Emotionaliteit (E)': 50, 'Extraversie (X)': 50, 'Verdraagzaamheid (A)': 50, 'Consciëntieusheid (C)': 50, 'Openheid (O)': 50 };
           hexacoSelfAnswers = {};
@@ -2748,12 +2750,14 @@
           kmaOfficialSelfForm = null;
           dtfItems = [];
           fitnessLogs = [];
-          // Only remove the reflection book's own data. The instructor app keeps its cadet files ('kma-cvs-...') in the same storage.
-          const themeKeep = kmaStore.getItem(THEME_KEY);
+          // 4.41: alleen wat van het boekje zelf is (kmaSleutelVan). Het CadetVolgSysteem, de Onderzoeksapp en de OpOrder Generator
+          // gebruiken op de website dezelfde opslag. Blijft staan: het thema, en de sleutel van de reservekopie in de deelmap,
+          // want die kopie is er juist voor als je per ongeluk iets wist.
+          const blijft = [THEME_KEY, 'kma-x-reserve-sleutel', 'kma-x-reserve-toestel'];
           const toRemove = [];
-          for (let i = 0; i < kmaStore.length; i++) { const key = kmaStore.key(i); if (key && !key.startsWith('kma-cvs') && !key.startsWith('idb:kma-cvs')) toRemove.push(key); }
+          for (let i = 0; i < kmaStore.length; i++) { const key = kmaStore.key(i); if (key && window.kmaSleutelVan(key) === 'boek' && !blijft.includes(key)) toRemove.push(key); }
           toRemove.forEach(key => kmaStore.removeItem(key));
-          if (themeKeep) kmaStore.setItem(THEME_KEY, themeKeep);
+          try { if (window.Android && window.Android.remindersSet) window.Android.remindersSet('[]'); } catch (e) { /* geen herinneringen op dit toestel */ }
           renderStep();
         });
       }
@@ -2911,7 +2915,7 @@
         document.getElementById('kma-self-regnr').value = form.regnr || regnr;
         document.getElementById('kma-self-opco').value = form.opco || opco;
         document.getElementById('kma-self-group').value = form.group || 'ALFA';
-        document.getElementById('kma-self-datum').value = form.datum || new Date().toISOString().split('T')[0];
+        document.getElementById('kma-self-datum').value = form.datum || kmaDag();
 
         document.getElementById('kma-self-v1-n1').value = (form.v1_n1_score !== undefined) ? form.v1_n1_score : '1';
         document.getElementById('kma-self-v1-n2').value = (form.v1_n2_score !== undefined) ? form.v1_n2_score : '1';

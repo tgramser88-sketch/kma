@@ -57,17 +57,24 @@
          opslaat; het schrijft dan niets meer weg en laadt opnieuw (ongemerkt als het op de achtergrond stond).
       2. Als de opslag van de browser vol is, mislukte opslaan zonder melding. Nu verschijnt een duidelijke
          melding met wat je kunt doen.
-     Het Reflectieboekje en het CadetVolgSysteem staan op dezelfde website en delen dus de opslag; ze letten
-     alleen op hun eigen sleutels (het volgsysteem: kma-cvs-…). In de apps (Android, iPhone, Windows) speelt dit
+     Alle apps staan op dezelfde website en delen dus de opslag; ze letten alleen op hun eigen sleutels (zie kmaSleutelVan). In de apps (Android, iPhone, Windows) speelt dit
      niet: daar heeft elke app een eigen, versleutelde opslag. */
+  /** 4.41: van welke app is deze sleutel? 'cvs', 'onderzoek', 'boek' of '' (van niemand, bijvoorbeeld de OpOrder Generator).
+   *  Eén plek, zodat wissen, de volledige back-up en de bewaking van tabbladen hetzelfde zien. */
+  window.kmaSleutelVan = function (k) {
+    k = String(k || '').replace(/^idb:/, '');
+    if (/^(kma-(cvs|norm|tl)-|preview-pin:cvs)/.test(k)) return 'cvs';
+    if (/^kma-o-/.test(k)) return 'onderzoek';
+    if (/^(kma-(5gt|app|boek|dkoo|dtf|fitness|jargon|korthagen|official|pers|profile|timeline|x)-|kma-ui-(web-boek-|last-step$|visited$|tab$|alle-hoofdstukken$)|preview-pin:reflectie)/.test(k)) return 'boek';
+    return '';
+  };
   function webGuard(ls) {
-    var isCvs = /volgsysteem/i.test(location.pathname || '');
+    var ik = /volgsysteem/i.test(location.pathname || '') ? 'cvs' : /\/onderzoek(\/|\.html)/i.test(location.pathname || '') ? 'onderzoek' : 'boek';
     var SKIP = /^(kma-ui-|kma-eula|kma-large$|kma-contrast$|kma-pin-active|kma-cvs-unlocked)/;
     function mine(k) {
       if (k == null) return true;                  // clear()
       if (SKIP.test(k)) return false;
-      var cvs = /^(idb:)?kma-cvs/.test(k);
-      return isCvs ? cvs : !cvs;
+      return window.kmaSleutelVan(k) === ik;
     }
     var stale = false, warnedFull = false;
     function banner(id, html, btn) {

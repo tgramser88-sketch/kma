@@ -24,5 +24,13 @@
   }
   kmaHtml.raw = function (html) { return new Veilig(html == null ? '' : html); };
   kmaHtml.esc = esc;
+  /* 4.41: de datum van hier (JJJJ-MM-DD). toISOString geeft de datum in UTC; in Nederland is dat tussen 0.00 en 1.00 uur (zomer: 2.00)
+   * nog gisteren, zodat een notitie of bestandsnaam dan een dag te vroeg stond. Zonder argument: vandaag. */
+  function kmaDag(d) {
+    var x = d instanceof Date ? d : d == null ? new Date() : new Date(d);
+    return isNaN(+x) ? '' : x.getFullYear() + '-' + ('0' + (x.getMonth() + 1)).slice(-2) + '-' + ('0' + x.getDate()).slice(-2);
+  }
+  kmaHtml.dag = kmaDag;
   if (typeof module !== 'undefined' && module.exports) module.exports = kmaHtml; else root.kmaHtml = kmaHtml;
+  if (typeof window !== 'undefined') window.kmaDag = kmaDag;
 })(typeof window !== 'undefined' ? window : this);

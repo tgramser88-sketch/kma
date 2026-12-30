@@ -82,7 +82,7 @@
     if (feit.length < 5) { qov.querySelector('#snel-err').textContent = 'Schrijf kort op wat er gebeurde.'; return; }
     if (typeof dtfItems === 'undefined' || !Array.isArray(dtfItems)) { qov.querySelector('#snel-err').textContent = 'Het DTF-logboek is niet geladen.'; return; }
     var v = [].map.call(qov.querySelectorAll('input[name="snel-v"]:checked'), function (x) { return x.value; });
-    dtfItems.unshift({ id: Date.now(), datum: g('snel-datum') || new Date().toISOString().slice(0, 10), tijd: g('snel-tijd'), feit: feit, vValues: v, aspect: '', snel: true });
+    dtfItems.unshift({ id: Date.now(), datum: g('snel-datum') || kmaDag(), tijd: g('snel-tijd'), feit: feit, vValues: v, aspect: '', snel: true });
     try { st().setItem(DTF_KEY, JSON.stringify(dtfItems)); } catch (e) {}
     if (typeof dbSet === 'function') dbSet(DTF_KEY, dtfItems);
     if (typeof triggerSavePulse === 'function') triggerSavePulse();
@@ -247,10 +247,16 @@
   if (typeof origUP === 'function') window.updateProgress = updateProgress = function () { var r = origUP.apply(this, arguments); try { markRings(); } catch (e) {} return r; };
   var origRN = window.renderNav;
   if (typeof origRN === 'function') window.renderNav = renderNav = function () { var r = origRN.apply(this, arguments); try { markRings(); } catch (e) {} return r; };
-  ['shareViaBluetoothNative', 'openCadetQRModal'].forEach(function (n, i) {
-    var o = window[n]; if (typeof o !== 'function') return;
-    window[n] = function () { if (window.kmaMarkShared) kmaMarkShared(i ? 'QR-code' : 'bestand'); return o.apply(this, arguments); };
-  });
+  // "Laatst gedeeld" (4.41): bij een bestand pas als het echt is klaargezet; bij Annuleren in "Wat deel je?" is er niets gedeeld.
+  (function () {
+    var qr = window.openCadetQRModal, deel = window.kmaShareFile;
+    if (typeof qr === 'function') window.openCadetQRModal = function () { if (window.kmaMarkShared) kmaMarkShared('QR-code'); return qr.apply(this, arguments); };
+    if (typeof deel === 'function') window.kmaShareFile = function (naam) {
+      var r = deel.apply(this, arguments);   // bij een groepscode een belofte: false = geannuleerd
+      if (/^KMA_Cadet_Profiel/i.test(String(naam)) && window.kmaMarkShared) { if (r && r.then) r.then(function (ok) { if (ok !== false) kmaMarkShared('bestand'); }); else if (r !== false) kmaMarkShared('bestand'); }
+      return r;
+    };
+  })();
   try { markRings(); addExamples(); restoreDraft(); } catch (e) {}
 })();
 

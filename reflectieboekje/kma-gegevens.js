@@ -10,7 +10,8 @@
  *    in de code waar ze gebeuren. Een nieuwe omzetting hoort in deze lijst.
  * 3. VEILIG INLEZEN. Alles wat van buiten komt (gekozen bestand, QR-code, geplakte tekst, gedeelde map) gaat door
  *    KMAData.schoon(): velden met een afbeelding of bijlage mogen alleen een data-URL bevatten, lijsten moeten
- *    lijsten zijn en gevaarlijke sleutels (__proto__) verdwijnen. Een kapot of kwaadaardig bestand kan de app dan
+ *    lijsten zijn en gevaarlijke sleutels (__proto__) verdwijnen. Velden die geen vrije tekst zijn (id, score, datum) krijgen
+ *    alleen tekens die geen HTML of code kunnen worden (4.41): die staan op sommige schermen rechtstreeks in de opmaak. Een kapot of kwaadaardig bestand kan de app dan
  *    niet laten vastlopen of code laten uitvoeren. kma-bridge.js haalt elk gekozen bestand hier doorheen
  *    (window.kmaTransformFile, zie onderaan).
  *
@@ -50,6 +51,11 @@
     { sinds: '4.33.1', wat: 'CVS: sleutels en concepten die oudere boekjes in extras meestuurden (kameraden, reserve-*, concepten) worden uit de dossiers gehaald; de rest van extras blijft', waar: 'bij de start en bij elk opslaan', code: 'kma-deelmap.js: schoonExtras · test_extras4331' },
     { sinds: '4.34.1', wat: 'teamsleutel.json krijgt het veld toestel (willekeurige id); oudere versies negeren het', waar: 'bij publiceren', code: 'kma-deelmap.js: toestelId, publish · test_herstel4341' },
     { sinds: '4.35', wat: 'Deelmap: busbestanden in de submap bus/ naast de vaste bestanden; oude versies lezen de vaste bestanden, nieuwe het jongste busbestand', waar: 'bij synchroniseren', code: 'kma-deelmap.js: busSchrijf, busLees · test_bus435' },
+    { sinds: '4.41', wat: 'Deelmap CVS: kma-cvs-deel-weg (code van de map van een verwijderde cadet en de datum); bestaat de lijst niet, dan geldt hij als leeg', waar: 'bij verwijderen en synchroniseren', code: 'kma-deelmap.js: wegLijst · test_delen441' },
+    { sinds: '4.41', wat: 'Teamsleutel: vorige sleutels blijven in het veld oud, zodat eerder gedeelde dossiers te openen blijven', waar: 'bij een nieuwe teamsleutel', code: 'kma-deelmap.js: nieuweTeamsleutel, openDossier · test_delen441' },
+    { sinds: '4.41', wat: 'Deelmap: het kenmerk van verstuurde feedback telt de ontvangstbevestiging niet meer mee; een oud kenmerk wordt eenmalig omgezet, zodat niemand dezelfde feedback nog eens krijgt', waar: 'bij de eerste synchronisatie', code: 'kma-deelmap.js: push · test_delen441, test_uitwisseling441' },
+    { sinds: '4.41', wat: 'CVS: concepten horen bij één cadet (veld@cadet); een oud concept zonder cadet blijft bewaard maar wordt niet meer ingevuld', waar: 'bij typen', code: 'kma-gemak.js · test_uitwisseling441' },
+    { sinds: '4.41', wat: 'Apps: naast elk opgeslagen bestand staat de vorige versie (.bak); een onleesbaar bestand wordt apart gezet (.stuk-<tijd>) en nooit overschreven', waar: 'bij opslaan en bij de start', code: 'platform/capacitor/kma-cap.js: schrijf, hydrate · test_opslag441' },
     { sinds: '4.40', wat: 'CVS web-app: bijlagen (dataUrl) gaan naar IndexedDB (kma-cvs-bijlagen); in het dossier blijft { opslag: \'idb\', ref, lengte }. Pas na zetten en teruglezen uit het dossier; back-ups en delen krijgen de bestanden terug. Apps: ongewijzigd', waar: 'bij de start en na elke keer opslaan', code: 'kma-bijlagen.js · test_bijlagen440' }
   ];
 
@@ -74,10 +80,16 @@
       d[k] = d[k].filter(isObj);
     });
     OBJECTEN.forEach(function (k) { if (k in d && d[k] != null && !isObj(d[k])) delete d[k]; });
+    ['feedback', 'feedback3'].forEach(function (k) { if (isObj(d[k])) Object.keys(d[k]).forEach(function (x) { if (Array.isArray(d[k][x]) && x !== 'attachments') d[k][x] = d[k][x].filter(function (y) { return typeof y === 'string'; }).join(' '); }); });
     // een bijlage zonder bestand (alleen een notitie) blijft staan; een bijlage met een ongeldig bestand (gewist door schoon) niet
     if (Array.isArray(d.attachments)) d.attachments = d.attachments.filter(function (a) { return typeof a.name === 'string' && (!('dataUrl' in a) || !!a.dataUrl); });
     return d;
   }
+  var KORT = /(^|[-_])(score|cijfer|datum|date)$/i, SCORES = /(^|[-_])scores$|^hexaco(Self)?$/i, IDVELD = /^(id|ids|cadetId|itemId|ref)$/;
+  function veiligKort(v) { return v == null || typeof v === 'boolean' || typeof v === 'number' ? v : typeof v === 'string' ? (/[<>"'`&\\]/.test(v) ? v.replace(/[<>"'`&\\]/g, '').slice(0, 80) : v) : ''; }
+  function veiligId(v) { return v == null || typeof v === 'number' ? v : typeof v === 'string' ? v.replace(/[^\p{L}\p{N}_.:|\-\/ §]/gu, '').slice(0, 120) : ''; }
+  var idTel = 0;
+  function nieuwId() { idTel++; return Date.now() * 100 + (idTel % 100); }
   /** Maakt ingelezen gegevens veilig (in het object zelf) en geeft ze terug. Werkt op elk JSON-object. */
   function schoon(o, diep) {
     diep = diep || 0;
@@ -88,10 +100,16 @@
       var v = o[k];
       if (FOTO[k] && typeof v === 'string') { o[k] = safeImage(v); return; }
       if (BIJLAGE[k] && typeof v === 'string') { o[k] = safeDataUrl(v); return; }
+      if (IDVELD.test(k)) { if (Array.isArray(v)) { o[k] = v.map(veiligId); return; } o[k] = veiligId(v); return; }
+      if (KORT.test(k)) { o[k] = veiligKort(v); return; }
+      if (SCORES.test(k) && isObj(v)) Object.keys(v).forEach(function (x) { if (v[x] === null || typeof v[x] !== 'object') v[x] = veiligKort(v[x]); else if (Array.isArray(v[x])) v[x] = ''; });
       if (v && typeof v === 'object') schoon(v, diep + 1);
     });
     if (dossierAchtig(o)) vormDossier(o);
-    if (isObj(o.data) && 'name' in o) vormDossier(o.data);                       // een cadet in het CadetVolgSysteem
+    if (isObj(o.data) && 'name' in o) {                                          // een cadet in het CadetVolgSysteem
+      vormDossier(o.data);
+      if ('id' in o && !(typeof o.id === 'number' && isFinite(o.id)) && !/^\d{1,16}$/.test(String(o.id))) o.id = nieuwId();   // cadetten hebben altijd een getal
+    }
     return o;
   }
 
@@ -140,7 +158,7 @@
      ontsleutelen neer; dit blok komt erachter: het ontsleutelde JSON-bestand wordt veilig gemaakt en op versie
      gecontroleerd. Bestanden die geen JSON zijn (foto, PDF, tekst) gaan ongemoeid door. */
   function schoonBestand(f) {
-    if (!f || !f.text || f.size > 60 * 1024 * 1024 || /^image\/|pdf/.test(f.type || '')) return Promise.resolve(f);
+    if (!f || !f.text || f.size > 120 * 1024 * 1024 || /^image\/|pdf/.test(f.type || '')) return Promise.resolve(f);
     return f.slice(0, 200).text().then(function (kop) {
       if (!/^\s*[\[{]/.test(kop) || /^\s*\{\s*"type"\s*:\s*"kma-enc"/.test(kop)) return f;      // geen JSON, of nog versleuteld
       return f.text().then(function (t) {

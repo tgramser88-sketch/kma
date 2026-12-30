@@ -50,7 +50,8 @@
     ['sent', 'inbox', 'mine', 'open', 'seen'].forEach(function (k) { if (!Array.isArray(s[k])) s[k] = []; });
     return s;
   }
-  function save(s) { try { kmaStore.setItem(KEY, JSON.stringify(s)); } catch (e) {} if (typeof triggerSavePulse === 'function') triggerSavePulse(); badge(); }
+  /** Geeft false als de opslag vol is; wie iets van buiten weggooit na het opslaan, moet dat eerst weten (4.41). */
+  function save(s) { var ok = true; try { kmaStore.setItem(KEY, JSON.stringify(s)); } catch (e) { ok = false; } if (typeof triggerSavePulse === 'function') triggerSavePulse(); badge(); return ok; }
   function me() { var a = typeof answers !== 'undefined' ? answers : {}; return clip(a['Voornaam & Achternaam:'] || a['Voornaam + Achternaam:'] || a['Voornaam:'] || '', 60); }
   function myPs() { var a = typeof answers !== 'undefined' ? answers : {}; return String(a['Peoplesoft Nummer:'] || a['Peoplesoft ID:'] || '').replace(/[^0-9A-Za-z]/g, '').slice(0, 20); }
   function sentThisWeek() { var w = week(); return S().sent.filter(function (x) { return x.week === w && !x.req; }).length; }
@@ -195,20 +196,29 @@
   function sync() {
     var d = deel(); if (!d || busy) return Promise.resolve(null);
     busy = true;
-    var got = 0, ps = myPs();
+    var got = 0, vol = 0, dicht = 0, vreemd = 0, ps = myPs();
     return keys().then(function (k) {
       return Promise.all([proof(ps, k.pub), sigKeys().then(function (sk) { return proof(ps, 'sig:' + sk.pub).then(function (sp) { return { sig: sk.pub, sigProof: sp }; }); }, function () { return {}; })]).then(function (rr) {
         var pr = rr[0], sg = rr[1] || {};
         var body = JSON.stringify({ type: 'kma-kameraad-sleutel', v: 1, naam: me(), ps: ps, groep: d.groep, pub: k.pub, proof: pr, sig: sg.sig || undefined, sigProof: sg.sigProof || undefined });
-        var s = S(); if (s.pubSent !== body) { if (F.write(d.base + 'sleutels/' + ps + '.json', body)) { s.pubSent = body; save(s); } }
+        // 4.41: ook kijken wat er echt in de deelmap staat. Na terugzetten van een back-up kan daar de sleutel van een ander
+        // toestel staan; medecadetten versleutelen dan kaarten die dit toestel niet kan openen.
+        var s = S(), kp = d.base + 'sleutels/' + ps + '.json'; if (s.pubSent !== body || F.read(kp) !== body) { if (F.write(kp, body)) { s.pubSent = body; save(s); } }
         // post
         var files = F.list(d.base + 'post/' + ps).filter(function (f) { return !f.dir && /\.json$/i.test(f.name); });
         return files.reduce(function (p, f) {
           return p.then(function () {
-            var t = F.read(d.base + 'post/' + ps + '/' + f.name); if (!t) return;
+            var pad = d.base + 'post/' + ps + '/' + f.name, t = F.read(pad); if (!t) return;
             var o; try { o = lees(t); } catch (e) { return; }
             if (!o || o.type !== 'kma-sealed') return;
-            return unseal(o, k.priv).then(function (txt) { if (addCard(lees(txt), true)) got++; F.remove(d.base + 'post/' + ps + '/' + f.name); }, function () {});
+            // 4.41: per kaart afgehandeld, zodat één kapotte kaart de rest niet tegenhoudt. Een kaart gaat pas uit de deelmap
+            // als hij aantoonbaar in het postvak staat (opslag vol of een onbekend soort: hij blijft staan).
+            return unseal(o, k.priv).then(function (txt) {
+              var o2 = lees(txt); if (o2 && typeof o2 === 'object' && !o2.id) o2.id = f.name.replace(/\.json$/i, '');
+              var c = cleanCard(o2); if (!c) { vreemd++; return; }
+              if (addCard(o2, true)) got++;
+              if (S().inbox.some(function (x) { return x.id === c.id; })) F.remove(pad); else vol++;
+            }, function () { dicht++; }).catch(function () { vreemd++; });
           });
         }, Promise.resolve());
       });
@@ -235,7 +245,12 @@
           }, function () {});
         });
       }, Promise.resolve());
-    }).then(function () { busy = false; if (got) toast(got === 1 ? 'Nieuwe feedback van een medecadet' : got + ' nieuwe kaarten van medecadetten'); return got; },
+    }).then(function () {
+      busy = false;
+      var s6 = S(), blijft = { dicht: dicht, vreemd: vreemd, vol: vol };
+      if (JSON.stringify(s6.blijft || null) !== JSON.stringify(blijft)) { s6.blijft = blijft; save(s6); }
+      if (vol) toast('De opslag is vol: ' + (vol === 1 ? 'een kaart blijft' : vol + ' kaarten blijven') + ' in de deelmap staan. Maak ruimte (bijlagen) en open de app opnieuw.', 'error');
+      if (got) toast(got === 1 ? 'Nieuwe feedback van een medecadet' : got + ' nieuwe kaarten van medecadetten'); return got; },
       function () { busy = false; return null; });
   }
 
@@ -247,7 +262,7 @@
     c.got = new Date().toISOString(); c.nieuw = true;
     s.inbox.unshift(c);
     if (c.req) s.mine.forEach(function (r) { if (r.id === c.req && r.answers.indexOf(c.id) < 0) r.answers.push(c.id); });
-    delete c.echt; save(s);
+    delete c.echt; if (!save(s)) return false;
     naControle(c.id);   // 4.36 (U13/U47)
     if (!quiet) toast(c.anoniem ? 'Een anonieme kaart staat in je postvak' : 'Feedback van ' + c.van + ' staat in je postvak');
     return true;
@@ -301,6 +316,7 @@
     var left = leftThisWeek(), n = newCount(), reqs = openRequests(), mine = S().mine;
     var items = [{ section: 'Geven' },
       { icon: 'message', label: 'Feedback geven', hint: (function () { var m = mijnScores(); return m.n >= 3 ? 'Jouw kaarten: gemiddeld ' + String(m.gem).replace('.', ',') + ' van 5 bruikbaar (' + m.n + ' scores). ' : ''; })() + (left ? 'Ongevraagd: nog ' + left + ' van ' + MAX_WEEK + ' deze week' : 'Je hebt deze week al ' + MAX_WEEK + ' keer ongevraagd feedback gegeven. Op een vraag kan altijd.'), onClick: function () { if (!left) { toast('Deze week kun je geen ongevraagde feedback meer geven. Op een vraag van een medecadet kan het wel.', 'error'); return; } giveForm(null); } }];
+    var lk = S().laatste; if (lk && lk.feit) items.push({ icon: 'qr', label: 'Laatste kaart opnieuw tonen', hint: 'Voor ' + lk.aan + '. Als je medecadet de QR-code nog niet had gescand', onClick: function () { deliver(lk); } });
     if (reqs.length) items.push({ icon: 'users', label: 'Vragen van medecadetten (' + reqs.length + ')', hint: 'Zij vragen jou om feedback', onClick: listRequests });
     items.push({ section: 'Vragen' },
       { icon: 'send', label: 'Feedback vragen', hint: 'Aan je hele groep of aan een paar medecadetten', onClick: askForm });
@@ -408,13 +424,14 @@
       var soortEl = ov.querySelector('input[name="kk-soort"]:checked'), v4El = ov.querySelector('input[name="kk-v4"]:checked');
       var card = cleanCard({ type: 'kma-kameraad', id: uid(), van: me(), vanPs: myPs(), aan: naam, aanPs: req ? req.vanPs : viaPs, req: req ? req.id : '', oc: window.kmaOnderzoek ? kmaOnderzoek.code() : '',
         datum: v('#kk-d'), tijd: v('#kk-t'), situatie: v('#kk-sit'), feit: feit, effect: v('#kk-eff'), v4: v4El ? v4El.value : '', soort: soortEl ? soortEl.value : 'vasthouden', tip: v('#kk-tip'), at: new Date().toISOString(), leary: window.KMALeary ? KMALeary.value(ov.querySelector('#kk-leary')) : null });
-      if (anon) { card.anoniem = true; card.van = 'Anoniem'; card.vanPs = ''; delete card.oc; }
+      // 4.41: ook geen tijdstip van versturen in de kaart, het nummer of de bestandsnaam: daarmee was te achterhalen wie het was
+      if (anon) { card.anoniem = true; card.van = 'Anoniem'; card.vanPs = ''; card.at = ''; card.id = 'k' + b64(crypto.getRandomValues(new Uint8Array(12))).replace(/[^A-Za-z0-9]/g, 'x'); delete card.oc; }
       var go = function () {
         // 4.36: ondertekenen (U13) of, anoniem, een groepsbewijs (U47)
         (anon ? (window.KMAX && KMAX.myCode() && subtle ? proof('anoniem', card.id).then(function (gp) { card.gproof = gp; return card; }, function () { return card; }) : Promise.resolve(card)) : teken(card)).then(verder);
       };
       var verder = function () {
-        var s = S(); s.sent.push({ id: card.id, week: week(), aan: card.aan, req: card.req, at: card.at }); if (s.sent.length > 200) s.sent = s.sent.slice(-200);
+        var s = S(); s.sent.push({ id: card.id, week: week(), aan: card.aan, req: card.req, at: new Date().toISOString() }); if (s.sent.length > 200) s.sent = s.sent.slice(-200);
         if (req) s.open.forEach(function (r) { if (r.id === req.id) r.done = true; });
         save(s);
         var pubOf = target ? target.pub : (req && peopleCache ? (peopleCache.find(function (p) { return p.ps === req.vanPs; }) || {}).pub : '');
@@ -423,8 +440,8 @@
           seal(JSON.stringify(card), pubOf).then(function (t) {
             if (!F.write(dm.base + 'post/' + card.aanPs + '/' + card.id + '.json', t)) throw new Error('schrijven');
             closeSheet(); toast('Verstuurd naar ' + card.aan + ' via de deelmap'); if (window.kmaCheck) kmaCheck(null);
-          }).catch(function () { deliver(card); });
-        } else deliver(card);
+          }).catch(function () { klaarzetten(card); });
+        } else klaarzetten(card);
       };
       if (BAD.test(feit + ' ' + v('#kk-tip'))) {
         kmaConfirm('Klinkt dit als een oordeel?\n\nWoorden als "altijd", "nooit" of "je bent …" gaan over wie iemand is, niet over wat iemand deed. Beschrijf liever wat je zag of hoorde, dan kan je medecadet er iets mee.', { ok: 'Toch versturen', cancel: 'Aanpassen', danger: false }).then(function (ok) { if (ok) go(); });
@@ -432,6 +449,8 @@
     }
     if (d && !req) people().then(after, function () { after([]); }); else if (d && req) people().then(function () { after(null); }, function () { after(null); }); else after(null);
   }
+  /** 4.41: de kaart blijft bewaard tot de volgende, zodat je hem opnieuw kunt tonen als je medecadet nog niet had gescand. */
+  function klaarzetten(card) { var s = S(); s.laatste = card; save(s); deliver(card); }
   /** Versturen zonder deelmap: QR-code tonen of als bestand delen. */
   function deliver(obj, title) {
     pack(obj).then(function (t) {
@@ -511,11 +530,15 @@
       '<div class="kma-kam-tags"><span class="kma-kam-tag ' + (c.soort === 'verbeteren' ? 'is-grow' : 'is-keep') + '">' + (c.soort === 'verbeteren' ? 'Verbeteren' : 'Vasthouden') + '</span>' +
       (c.v4 ? '<span class="kma-kam-tag">' + esc(c.v4) + '</span>' : '') + (c.leary && window.KMALeary ? '<span class="kma-kam-tag">Roos: ' + esc(KMALeary.label(c.leary)) + '</span>' : '') + (c.req ? '<span class="kma-kam-tag">Op jouw vraag</span>' : '') + (c.nieuw ? '<span class="kma-kam-tag is-new">nieuw</span>' : '') + (c.inDtf ? '<span class="kma-kam-tag">In je DTF-logboek</span>' : '') + '</div></div>';
   }
+  function wachtHtml(n) { return '<p class="muted small kma-kam-wacht">' + icon('lock') + ' ' + (n === 1 ? 'Er wacht 1 anonieme kaart' : 'Er wachten ' + n + ' anonieme kaarten') + '. Anonieme kaarten zie je pas als je er minstens ' + ANON_MIN + ' hebt, zodat niet te raden is van wie ze komen.</p>'; }
   function listInbox() {
     var alle = S().inbox, l = zichtbaar(alle), wacht = alle.length - l.length;
     var body = l.length ? '<div class="kma-kam-list">' + l.map(function (c) { return '<button type="button" class="kma-kam-item" data-card="' + esc(c.id) + '">' + cardHtml(c, false) + '</button>'; }).join('') + '</div>'
       : (window.kmaEmpty ? kmaEmpty({ icon: 'message', title: 'Nog geen feedback van medecadetten', text: 'Vraag je groep om feedback, of scan de QR-code van een medecadet.', small: true, btn: 'Feedback vragen', btnIcon: 'send', attrs: 'data-kam-ask' }) : '<p class="muted">Nog geen feedback van medecadetten.</p>');
-    if (wacht) body = '<p class="muted small kma-kam-wacht">' + icon('lock') + ' ' + (wacht === 1 ? 'Er wacht 1 anonieme kaart' : 'Er wachten ' + wacht + ' anonieme kaarten') + '. Anonieme kaarten zie je pas als je er minstens ' + ANON_MIN + ' hebt, zodat niet te raden is van wie ze komen.</p>' + body;
+    if (wacht) body = wachtHtml(wacht) + body;
+    var bl = S().blijft || {};
+    if (bl.dicht) body = '<p class="kma-kam-dicht small">' + icon('lock') + ' ' + (bl.dicht === 1 ? 'Er staat 1 kaart' : 'Er staan ' + bl.dicht + ' kaarten') + ' in de deelmap die dit toestel niet kan openen (gemaakt voor je vorige toestel). Vraag je medecadetten om hem opnieuw te sturen.</p>' + body;
+    if (bl.vreemd) body = '<p class="kma-kam-dicht small">' + icon('refresh') + ' ' + (bl.vreemd === 1 ? 'Er staat 1 kaart' : 'Er staan ' + bl.vreemd + ' kaarten') + ' klaar die deze versie van de app niet kent. Werk de app bij.</p>' + body;
     body += '<div class="kma-row-btns"><button type="button" class="kma-icon-btn" data-x="close">Sluiten</button></div>';
     sheet('Ontvangen feedback', body, function (e) { var b = e.target.closest('[data-card]'); if (b) showCard(b.getAttribute('data-card')); });
   }
@@ -607,7 +630,7 @@
   }
   function summary(id) {
     var s = S(), r = s.mine.find(function (x) { return x.id === id; }); if (!r) return;
-    var cs = s.inbox.filter(function (c) { return c.req === id; });
+    var alleA = s.inbox.filter(function (c) { return c.req === id; }), cs = zichtbaar(s.inbox).filter(function (c) { return c.req === id; }), wacht = alleA.length - cs.length;
     var keep = cs.filter(function (c) { return c.soort !== 'verbeteren'; }).length, grow = cs.length - keep;
     var v4 = {}; cs.forEach(function (c) { if (c.v4) v4[c.v4] = (v4[c.v4] || 0) + 1; });
     var body = '<div class="kma-kam-sit">' + esc(r.situatie) + (r.focus ? ' · ' + esc(r.focus) : '') + '</div>' +
@@ -615,6 +638,7 @@
         (Object.keys(v4).length ? '<p class="muted small">Genoemde V\'s: ' + Object.keys(v4).sort(function (a, b) { return v4[b] - v4[a]; }).map(function (k) { return esc(k) + ' (' + v4[k] + '×)'; }).join(', ') + '</p>' : '') +
         '<div class="kma-kam-list">' + cs.map(function (c) { return '<button type="button" class="kma-kam-item" data-card="' + esc(c.id) + '">' + cardHtml(c, false) + '</button>'; }).join('') + '</div>'
         : '<p class="muted">Nog geen antwoorden. ' + (r.tot ? 'Je vraag staat open tot ' + esc(fmtDate(r.tot)) + '.' : '') + '</p>') +
+      (wacht ? wachtHtml(wacht) : '') +
       '<div class="kma-row-btns"><button type="button" class="kma-icon-btn" data-k="qr">' + icon('qr') + 'Vraag opnieuw tonen</button><button type="button" class="kma-icon-btn" data-k="back">Terug</button></div>';
     sheet('Antwoorden op je vraag', body, function (e) {
       var b = e.target.closest('[data-card]'); if (b) { showCard(b.getAttribute('data-card')); return; }
@@ -637,14 +661,31 @@
   /* ---------------- Scannen en bestanden ---------------- */
   var scanner = null;
   function stopScan() { var sc = scanner; scanner = null; if (sc) { try { sc.stop().then(function () { try { sc.clear(); } catch (e) {} }, function () {}); } catch (e) {} } }
+  /** 4.41: hoort de kaart bij deze cadet? Op nummer als dat erbij staat, anders op (een deel van) de naam. */
+  function voorMij(c) {
+    if (c.aanPs && myPs()) return c.aanPs === myPs();
+    var w = function (t) { return String(t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').split(/[^a-z0-9]+/).filter(function (x) { return x.length > 1 && ['cdt', 'de', 'van', 'der', 'den', 'het', 'ten', 'ter'].indexOf(x) < 0; }); };
+    var ik = w(me()), hij = w(c.aan); if (!ik.length || !hij.length) return true;
+    return hij.some(function (x) { return ik.indexOf(x) >= 0; });
+  }
   function accept(text) {
     var t = String(text || '').trim();
     if (t.indexOf(PREFIX) === 0) t = t.slice(PREFIX.length);
     return unpack(t).then(function (o) {
       if (o && o.type === 'kma-kameraad') {
         if (o.vanPs && o.vanPs === myPs()) { toast('Dit is je eigen kaart', 'error'); return false; }
-        if (!addCard(o, true)) { toast('Deze kaart heb je al', 'error'); return false; }
-        closeSheet(); showCard(cleanCard(o).id); toast('Feedback van ' + clip(o.van, 60) + ' ontvangen'); return true;
+        var kc = cleanCard(o); if (!kc) { toast('Deze kaart kan niet worden gelezen', 'error'); return false; }
+        o.id = kc.id;
+        if (S().inbox.some(function (x) { return x.id === kc.id; })) { toast('Deze kaart heb je al', 'error'); return false; }
+        var neem = function () {
+          if (!addCard(o, true)) { toast('De opslag is vol: de kaart is niet bewaard', 'error'); return false; }
+          closeSheet();
+          if (zichtbaar().some(function (x) { return x.id === kc.id; })) { showCard(kc.id); toast('Feedback van ' + kc.van + ' ontvangen'); }
+          else { listInbox(); toast('Een anonieme kaart staat in je postvak'); }
+          return true;
+        };
+        if (!voorMij(kc)) return kmaConfirm('Deze kaart is geschreven voor ' + kc.aan + '. Is hij voor jou?', { ok: 'Ja, bewaren', cancel: 'Nee, niet bewaren', danger: false }).then(function (ok) { return ok ? neem() : false; });
+        return neem();
       }
       if (o && o.type === 'kma-kameraad-vraag') {
         var r = cleanReq(o); if (!r) return false;
@@ -703,7 +744,7 @@
   /* ---------------- Start ---------------- */
   // 4.39: knop "Feedback vragen" in lege schermen (postvak, mijn vragen, Mijn groei)
   document.addEventListener('click', function (e) { if (e.target.closest && e.target.closest('[data-kam-ask]')) { e.preventDefault(); askForm(); } });
-  window.kmaKameraad = { kalibratie: kalibratie, bruikbaar: bruikbaar, mijnScores: mijnScores, open: open, give: giveForm, ask: askForm, inbox: listInbox, scan: scanSheet, accept: accept, sync: sync, left: leftThisWeek, newCount: newCount, requests: openRequests, people: people, _S: S };
+  window.kmaKameraad = { kalibratie: kalibratie, bruikbaar: bruikbaar, mijnScores: mijnScores, open: open, give: giveForm, ask: askForm, inbox: listInbox, scan: scanSheet, accept: accept, zichtbaar: function () { return zichtbaar(); }, sync: sync, left: leftThisWeek, newCount: newCount, requests: openRequests, people: people, _S: S };
   badge();
   setTimeout(function () { sync().then(badge); }, 4000);
   setInterval(function () { if (!document.hidden) sync().then(badge); }, 120000);
